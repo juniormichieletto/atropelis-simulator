@@ -93,4 +93,22 @@ describe('LocalStorageService', () => {
     expect(LocalStorageService.getScores()[0].points).toBe(100);
     expect(LocalStorageService.getMultiplayerScores()[0].points).toBe(90);
   });
+
+  it('returns the highest solo score via getBestSoloScore and respects beta isolation', () => {
+    expect(LocalStorageService.getBestSoloScore()).toBeNull();
+
+    LocalStorageService.saveName('ACE');
+    LocalStorageService.saveScore(-10);
+    expect(LocalStorageService.getBestSoloScore()).toBe(-10);
+
+    LocalStorageService.saveScore(12);
+    LocalStorageService.saveScore(88);
+    LocalStorageService.saveScore(34);
+    expect(LocalStorageService.getBestSoloScore()).toBe(88);
+
+    vi.stubEnv('VITE_APP_ENV', 'beta');
+    expect(LocalStorageService.getBestSoloScore()).toBeNull();
+    LocalStorageService.saveScore(25);
+    expect(LocalStorageService.getBestSoloScore()).toBe(25);
+  });
 });

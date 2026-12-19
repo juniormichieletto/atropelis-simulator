@@ -464,12 +464,12 @@ describe('GameCanvas Multiplayer Mode', () => {
 
     const spawn = getPlayerSpawnPoint(0, 12345);
 
-    // Run frames past initial grace cooldown (2.5s: 27 frames x 0.1s = 2.7s)
+    // Run frames past 1.8s launch countdown + 2.5s initial grace cooldown (46 frames x 0.1s = 4.6s)
     let t = 1000;
     act(() => {
       if (animationCallback) {
         animationCallback(t);
-        for (let i = 0; i < 27; i++) {
+        for (let i = 0; i < 46; i++) {
           t += 100;
           animationCallback(t);
         }
@@ -600,14 +600,27 @@ describe('GameCanvas Multiplayer Mode', () => {
 
     const { container } = render(<GameCanvas onGameOver={vi.fn()} />);
 
-    // Dismiss controls overlay so auto-accelerate activates
+    // Dismiss controls overlay -> starts 1.8s countdown
     fireEvent.keyDown(window, { code: 'KeyW', key: 'w' });
 
+    const speedSpan = container.querySelector('.hud-item.speed .tach-row span:last-child');
     let t = 1000;
     act(() => {
       if (animationCallback) {
         animationCallback(t);
-        for (let i = 0; i < 30; i++) {
+        // First 1.2s is still in countdown -> car stays stationary
+        for (let i = 0; i < 12; i++) {
+          t += 100;
+          animationCallback(t);
+        }
+      }
+    });
+    expect(parseInt(speedSpan?.textContent || '0', 10)).toBe(0);
+
+    // Advance past remaining countdown and drive through water
+    act(() => {
+      if (animationCallback) {
+        for (let i = 0; i < 38; i++) {
           t += 100;
           animationCallback(t);
         }
@@ -618,7 +631,6 @@ describe('GameCanvas Multiplayer Mode', () => {
     expect(playHitSpy).not.toHaveBeenCalledWith('WALL');
 
     // Speed on HUD must stay capped at <= 45% of cruising speed (~44 KM/H)
-    const speedSpan = container.querySelector('.hud-item.speed .tach-row span:last-child');
     const kmh = parseInt(speedSpan?.textContent || '0', 10);
     expect(kmh).toBeGreaterThan(0);
     expect(kmh).toBeLessThanOrEqual(45);
@@ -651,13 +663,20 @@ describe('GameCanvas Multiplayer Mode', () => {
     try {
       render(<GameCanvas onGameOver={vi.fn()} />);
 
-      // Dismiss controls overlay so auto-accelerate activates
+      // Dismiss controls overlay -> starts 1.8s launch countdown, then release W for a standard launch
       fireEvent.keyDown(window, { code: 'KeyW', key: 'w' });
+      fireEvent.keyUp(window, { code: 'KeyW', key: 'w' });
 
       let t = 1000;
       act(() => {
         if (animationCallback) {
           animationCallback(t);
+          // Advance past 1.8s countdown (19 frames x 100ms = 1.9s)
+          for (let i = 0; i < 19; i++) {
+            t += 100;
+            animationCallback(t);
+          }
+          // Drive forward into the motorcycle
           for (let i = 0; i < 15; i++) {
             t += 50;
             animationCallback(t);
@@ -671,5 +690,337 @@ describe('GameCanvas Multiplayer Mode', () => {
       Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: origW });
       Object.defineProperty(window, 'innerHeight', { writable: true, configurable: true, value: origH });
     }
+  });
+});
+
+describe('GameCanvas Solo Mode - Part 1 UX & Loop', () => {
+  let animationCallback: ((time: number) => void) | null = null;
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.useFakeTimers();
+    animationCallback = null;
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      animationCallback = cb;
+      return 1;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    soundService.setMuted(false);
+    localStorage.clear();
+    delete (document as unknown as { hidden?: boolean }).hidden;
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const stepFrames = (startTime: number, count: number, stepMs: number = 100) => {
+    let t = startTime;
+    act(() => {
+      if (!animationCallback) return;
+      animationCallback(t);
+      for (let i = 0; i < count; i++) {
+        t += stepMs;
+        animationCallback(t);
+      }
+    });
+    return t;
+  };
+
+  it('keeps the controls overlay open indefinitely until user clicks or presses a control key', () => {
+    render(<GameCanvas onGameOver={vi.fn()} />);
+    expect(screen.getByText('TOP GEAR 3000 MODE')).toBeInTheDocument();
+
+    // Waiting 10s must NOT auto-dismiss the controls card
+    act(() => {
+      vi.advanceTimersByTime(10000);
+    });
+    expect(screen.getByText('TOP GEAR 3000 MODE')).toBeInTheDocument();
+    expect(screen.getByText(/TIME: 1:00/i)).toBeInTheDocument();
+
+    // Clicking the overlay dismisses it and starts the countdown at 3
+    fireEvent.click(screen.getByText('TOP GEAR 3000 MODE'));
+    expect(screen.queryByText('TOP GEAR 3000 MODE')).not.toBeInTheDocument();
+    expect(screen.getByText('3')).toBeInTheDocument();
+  });
+
+  it('runs the 3-2-1-GO! launch countdown with audio beeps and holds the timer until GO!', () => {
+    const beepSpy = vi.spyOn(soundService, 'playCountdownBeep');
+
+    render(<GameCanvas onGameOver={vi.fn()} skipControlsOverlay />);
+    expect(screen.getByText('3')).toBeInTheDocument();
+    expect(beepSpy).toHaveBeenCalledTimes(1);
+    expect(beepSpy).toHaveBeenLastCalledWith(false);
+
+    // 0.7s elapsed -> digit 2
+    let t = stepFrames(1000, 7, 100);
+    expect(screen.getByText('2')).toBeInTheDocument();
+    expect(beepSpy).toHaveBeenCalledTimes(2);
+    expect(beepSpy).toHaveBeenLastCalledWith(false);
+
+    // Timer must stay frozen at 1:00 during countdown
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(screen.getByText(/TIME: 1:00/i)).toBeInTheDocument();
+
+    // +0.6s -> digit 1
+    t = stepFrames(t, 6, 100);
+    expect(screen.getByText('1')).toBeInTheDocument();
+    expect(beepSpy).toHaveBeenCalledTimes(3);
+    expect(beepSpy).toHaveBeenLastCalledWith(false);
+
+    // +0.6s -> GO!
+    t = stepFrames(t, 6, 100);
+    expect(screen.getByText('GO!')).toBeInTheDocument();
+    expect(beepSpy).toHaveBeenCalledTimes(4);
+    expect(beepSpy).toHaveBeenLastCalledWith(true);
+
+    // Timer now counts down normally after GO!
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(screen.getByText(/TIME: 0:58/i)).toBeInTheDocument();
+
+    // After 0.65s banner clears
+    stepFrames(t, 7, 100);
+    expect(screen.queryByText('GO!')).not.toBeInTheDocument();
+  });
+
+  it('triggers Turbo Start only when holding throttle during the 1 -> GO! transition', () => {
+    const turboSpy = vi.spyOn(soundService, 'playTurboStartSound');
+
+    // Case 1: Normal launch (no throttle held)
+    const { unmount } = render(<GameCanvas onGameOver={vi.fn()} skipControlsOverlay />);
+    stepFrames(1000, 20, 100);
+    expect(turboSpy).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(61000);
+    });
+    expect(screen.getByText('NÃO')).toBeInTheDocument();
+    unmount();
+
+    // Case 2: Turbo Start (holding W during transition to GO!)
+    turboSpy.mockClear();
+    render(<GameCanvas onGameOver={vi.fn()} skipControlsOverlay />);
+    fireEvent.keyDown(window, { code: 'KeyW', key: 'w' });
+    stepFrames(2000, 20, 100);
+    expect(turboSpy).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      vi.advanceTimersByTime(61000);
+    });
+    expect(screen.getByText('SIM ⚡')).toBeInTheDocument();
+  });
+
+  it('supports manual pause via Esc, P, and pause button without saving score on restart or menu exit', () => {
+    const onRematchMock = vi.fn();
+    const onBackToMenuMock = vi.fn();
+    const pauseMusicSpy = vi.spyOn(soundService, 'pauseBackgroundMusic');
+    const resumeMusicSpy = vi.spyOn(soundService, 'resumeBackgroundMusic');
+
+    render(
+      <GameCanvas
+        onGameOver={vi.fn()}
+        onRematch={onRematchMock}
+        onBackToMenu={onBackToMenuMock}
+        skipControlsOverlay
+      />
+    );
+
+    // Finish countdown so timer can run
+    stepFrames(1000, 20, 100);
+
+    // Pause via Escape
+    fireEvent.keyDown(window, { code: 'Escape', key: 'Escape' });
+    expect(screen.getByText('JOGO PAUSADO')).toBeInTheDocument();
+    expect(pauseMusicSpy).toHaveBeenCalledTimes(1);
+
+    // Timer must stay frozen while manually paused
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(screen.getByText(/TIME: 1:00/i)).toBeInTheDocument();
+
+    // Tab switch hide/show must NOT unpause a manual pause
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(screen.getByText('JOGO PAUSADO')).toBeInTheDocument();
+    expect(resumeMusicSpy).not.toHaveBeenCalled();
+
+    // Click CONTINUAR to resume
+    fireEvent.click(screen.getByRole('button', { name: 'CONTINUAR' }));
+    expect(screen.queryByText('JOGO PAUSADO')).not.toBeInTheDocument();
+    expect(resumeMusicSpy).toHaveBeenCalledTimes(1);
+
+    // Pause via P key and restart without saving score
+    fireEvent.keyDown(window, { code: 'KeyP', key: 'p' });
+    expect(screen.getByText('JOGO PAUSADO')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'REINICIAR' }));
+    expect(onRematchMock).toHaveBeenCalledTimes(1);
+    expect(LocalStorageService.getScores()).toHaveLength(0);
+
+    // Resume via pause button, pause again via pause button, and return to menu without saving score
+    fireEvent.click(screen.getByRole('button', { name: 'Pausar Jogo' }));
+    expect(screen.queryByText('JOGO PAUSADO')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Pausar Jogo' }));
+    expect(screen.getByText('JOGO PAUSADO')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'VOLTAR AO MENU' }));
+    expect(onBackToMenuMock).toHaveBeenCalledTimes(1);
+    expect(LocalStorageService.getScores()).toHaveLength(0);
+  });
+
+  it('never pauses on Esc or P and hides the pause button in multiplayer mode', () => {
+    const mockMp: Partial<MultiplayerService> = {
+      roomId: 'NOPAUSE',
+      myId: 'p_local',
+      myName: 'RACER',
+      myColor: '#00e5ff',
+      isHost: true,
+      getConnectedPeers: vi.fn(() => []),
+      setCallbacks: vi.fn(),
+      sendPlayerUpdate: vi.fn(),
+      sendNpcUpdate: vi.fn(),
+      sendHit: vi.fn(),
+      sendNpcHit: vi.fn(),
+      startGame: vi.fn(),
+      leave: vi.fn(),
+      getPing: vi.fn().mockResolvedValue(20),
+      getMyColor: vi.fn(() => '#00e5ff'),
+      getMySpawnIndex: vi.fn(() => 0),
+      getSpawnSeed: vi.fn(() => 99),
+    };
+
+    render(
+      <GameCanvas
+        multiplayerService={mockMp as MultiplayerService}
+        onGameOver={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByRole('button', { name: 'Pausar Jogo' })).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { code: 'Escape', key: 'Escape' });
+    fireEvent.keyDown(window, { code: 'KeyP', key: 'p' });
+    expect(screen.queryByText('JOGO PAUSADO')).not.toBeInTheDocument();
+  });
+
+  it('shows live BEST score on the HUD and plays new-record chime exactly once when broken mid-run', () => {
+    LocalStorageService.saveName('ACE');
+    LocalStorageService.saveScore(3);
+
+    const recordSpy = vi.spyOn(soundService, 'playNewRecordSound');
+    let spawned = false;
+    vi.spyOn(EntityManager.prototype, 'spawnEntity').mockImplementation(function (this: EntityManager) {
+      if (!spawned) {
+        spawned = true;
+        const moto = new Entity(530, 850, 'MOTORCYCLE');
+        moto.speed = 0;
+        moto.angle = 0;
+        const person = new Entity(590, 850, 'PERSON');
+        person.speed = 0;
+        person.angle = 0;
+        this.entities.push(moto, person);
+      }
+    });
+
+    render(<GameCanvas onGameOver={vi.fn()} skipControlsOverlay />);
+    expect(screen.getByText('BEST: 3')).toBeInTheDocument();
+
+    stepFrames(1000, 35, 100);
+
+    expect(screen.getByText('★ NEW BEST!')).toBeInTheDocument();
+    expect(recordSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('displays Solo Results modal with stats, grade, record status, and rematch shortcuts without double-saving', () => {
+    LocalStorageService.saveName('CHAMP');
+    LocalStorageService.saveScore(2);
+
+    const onRematchMock = vi.fn();
+    const onBackToMenuMock = vi.fn();
+    const stopMusicSpy = vi.spyOn(soundService, 'stopBackgroundMusic');
+    const resumeMusicSpy = vi.spyOn(soundService, 'resumeBackgroundMusic');
+
+    let spawned = false;
+    vi.spyOn(EntityManager.prototype, 'spawnEntity').mockImplementation(function (this: EntityManager) {
+      if (!spawned) {
+        spawned = true;
+        const bike = new Entity(530, 850, 'BIKE');
+        bike.speed = 0;
+        bike.angle = 0;
+        const moto = new Entity(560, 850, 'MOTORCYCLE');
+        moto.speed = 0;
+        moto.angle = 0;
+        this.entities.push(bike, moto);
+      }
+    });
+
+    const { unmount } = render(
+      <GameCanvas
+        onGameOver={vi.fn()}
+        onRematch={onRematchMock}
+        onBackToMenu={onBackToMenuMock}
+        skipControlsOverlay
+      />
+    );
+
+    // Step past countdown and hit targets
+    stepFrames(1000, 35, 100);
+
+    // Finish the 60s run
+    act(() => {
+      vi.advanceTimersByTime(61000);
+    });
+
+    expect(screen.getByText('FIM DA CORRIDA!')).toBeInTheDocument();
+    expect(screen.getByText(/🏆 NOVO RECORDE!/i)).toBeInTheDocument();
+    expect(screen.getByText(/NOTA [SABCD]/)).toBeInTheDocument();
+    expect(screen.getByText('PEDESTRES')).toBeInTheDocument();
+    expect(screen.getByText('BIKES')).toBeInTheDocument();
+    expect(screen.getByText('MOTOS')).toBeInTheDocument();
+    expect(screen.getByText('CARROS')).toBeInTheDocument();
+    expect(screen.getByText('MAIOR COMBO')).toBeInTheDocument();
+    expect(screen.getByText('TURBO START')).toBeInTheDocument();
+
+    // Score saved exactly once (1 previous + 1 new = 2 total), MP scores empty
+    expect(LocalStorageService.getScores()).toHaveLength(2);
+    expect(LocalStorageService.getMultiplayerScores()).toHaveLength(0);
+
+    // Music stopped and clicking canvas does not resume it
+    expect(stopMusicSpy).toHaveBeenCalled();
+    fireEvent.mouseDown(window, { clientX: 200, clientY: 200 });
+    expect(resumeMusicSpy).not.toHaveBeenCalled();
+
+    // Enter, Space, and rematch button all call onRematch
+    fireEvent.keyDown(window, { code: 'Enter', key: 'Enter' });
+    fireEvent.keyDown(window, { code: 'Space', key: ' ' });
+    fireEvent.click(screen.getByRole('button', { name: /JOGAR NOVAMENTE/i }));
+    expect(onRematchMock).toHaveBeenCalledTimes(3);
+
+    // Back to Menu does NOT save a duplicate score
+    fireEvent.click(screen.getByRole('button', { name: 'VOLTAR AO MENU' }));
+    expect(onBackToMenuMock).toHaveBeenCalledTimes(1);
+    expect(LocalStorageService.getScores()).toHaveLength(2);
+    unmount();
+
+    // When score does NOT beat previous best, show RECORDE ANTERIOR
+    LocalStorageService.clearScores();
+    LocalStorageService.saveScore(50);
+    render(<GameCanvas onGameOver={vi.fn()} skipControlsOverlay />);
+    stepFrames(5000, 20, 100);
+    act(() => {
+      vi.advanceTimersByTime(61000);
+    });
+    expect(screen.getByText('RECORDE ANTERIOR: 50 PTS')).toBeInTheDocument();
+    expect(screen.queryByText(/🏆 NOVO RECORDE!/i)).not.toBeInTheDocument();
+    expect(screen.getByText('MOTORISTA DE DOMINGO')).toBeInTheDocument();
   });
 });

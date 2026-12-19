@@ -41,6 +41,7 @@ function App() {
 
   const [userName, setUserName] = useState<string>(() => LocalStorageService.getName() || '');
   const [activeMpService, setActiveMpService] = useState<MultiplayerService | null>(null);
+  const [soloRaceKey, setSoloRaceKey] = useState(0);
   const [mpRaceKey, setMpRaceKey] = useState(0);
 
   const handleNameSubmitted = (name: string) => {
@@ -56,7 +57,12 @@ function App() {
   };
 
   const handleStartGame = () => {
+    setSoloRaceKey(0);
     setCurrentView('GAME');
+  };
+
+  const handleSoloRematch = () => {
+    setSoloRaceKey((prev) => prev + 1);
   };
 
   const handleStartMultiplayer = () => {
@@ -124,11 +130,13 @@ function App() {
       )}
       {currentView === 'GAME' && (
         <GameCanvas
-          onGameOver={(score) => {
-            LocalStorageService.saveScore(score);
+          key={soloRaceKey}
+          skipControlsOverlay={soloRaceKey > 0}
+          onGameOver={() => {
             setCurrentView('MENU');
           }}
           onBackToMenu={handleBackToMenu}
+          onRematch={handleSoloRematch}
         />
       )}
       {currentView === 'MULTIPLAYER_GAME' && (

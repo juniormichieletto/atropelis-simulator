@@ -10,12 +10,25 @@ import { MultiplayerService, MULTIPLAYER_CAR_COLORS } from '../../services/Multi
 import { RemotePlayerManager } from './RemotePlayerManager';
 import { LocalStorageService } from '../../services/LocalStorageService';
 import { getPlayerSpawnPoint } from './SpawnPoints';
+import {
+  buildSoloRunSummary,
+  createEmptySoloRunStats,
+  type SoloRunStats,
+  type SoloRunSummary,
+} from './SoloRunStats';
+
+const COUNTDOWN_STEP_SEC = 0.6;
+const COUNTDOWN_TOTAL_SEC = COUNTDOWN_STEP_SEC * 3;
+const GO_BANNER_SEC = 0.65;
+
+type CountdownStep = 3 | 2 | 1 | 'GO' | null;
 
 interface GameCanvasProps {
   onGameOver: (score: number) => void;
   multiplayerService?: MultiplayerService;
   onBackToMenu?: () => void;
   onRematch?: () => void;
+  skipControlsOverlay?: boolean;
 }
 
 interface ScorePopup {
@@ -45,6 +58,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   multiplayerService,
   onBackToMenu,
   onRematch,
+  skipControlsOverlay = false,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -54,12 +68,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   });
   const [score, setScore] = useState(0);
   const [timeLeft, setTimeLeft] = useState(60); // 1 minute in seconds
-  const [showControls, setShowControls] = useState(() => !multiplayerService);
+  const startsWithControls = Boolean(!multiplayerService && !skipControlsOverlay);
+  const [showControls, setShowControls] = useState(startsWithControls);
+  const [countdownStep, setCountdownStep] = useState<CountdownStep>(startsWithControls ? null : 3);
   const [isPaused, setIsPaused] = useState(() => (multiplayerService ? false : document.hidden));
+  const [isManualPaused, setIsManualPaused] = useState(false);
   const [peerCount, setPeerCount] = useState(() => (multiplayerService ? multiplayerService.getConnectedPeers().length : 1));
   const pingBadgeRef = useRef<HTMLSpanElement>(null);
   const [mpFinalResults, setMpFinalResults] = useState<{ rank: number; racers: MpLeaderboardRacer[] } | null>(null);
   const mpFinalResultsRef = useRef<{ rank: number; racers: MpLeaderboardRacer[] } | null>(null);
+  const [soloFinalResults, setSoloFinalResults] = useState<SoloRunSummary | null>(null);
+  const soloFinalResultsRef = useRef<SoloRunSummary | null>(null);
+  const initialBestScoreRef = useRef<number | null>(
+    multiplayerService ? null : LocalStorageService.getBestSoloScore()
+  );
+  const recordBrokenRef = useRef(false);
+  const [recordBroken, setRecordBroken] = useState(false);
+  const runStatsRef = useRef<SoloRunStats>(createEmptySoloRunStats());
   const [liveMpScores, setLiveMpScores] = useState<MpLeaderboardRacer[]>([]);
   const [showRotatePrompt, setShowRotatePrompt] = useState(false);
   const [isMuted, setIsMuted] = useState(() => soundService.isMuted());
@@ -107,6 +132,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const onGameOverRef = useRef(onGameOver);
   const onRematchRef = useRef(onRematch);
   const isPausedRef = useRef(Boolean(!multiplayerService && document.hidden));
+  const pauseReasonRef = useRef<'MANUAL' | 'AUTO' | null>(
+    !multiplayerService && document.hidden ? 'AUTO' : null
+  );
+  const countdownRemainingRef = useRef(startsWithControls ? 0 : COUNTDOWN_TOTAL_SEC);
+  const goBannerRemainingRef = useRef(0);
+  const lastCountdownDigitRef = useRef(startsWithControls ? 0 : 3);
+  const hasPlayedInitialCountdownRef = useRef(false);
   const speedTextRef = useRef<HTMLSpanElement>(null);
   const gearTextRef = useRef<HTMLSpanElement>(null);
   const rpmFillRef = useRef<HTMLDivElement>(null);
@@ -157,6 +189,96 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   useEffect(() => { showControlsRef.current = showControls; }, [showControls]);
   useEffect(() => { onGameOverRef.current = onGameOver; }, [onGameOver]);
   useEffect(() => { onRematchRef.current = onRematch; }, [onRematch]);
+
+  const startLaunchCountdown = () => {
+    countdownRemainingRef.current = COUNTDOWN_TOTAL_SEC;
+    goBannerRemainingRef.current = 0;
+    lastCountdownDigitRef.current = 3;
+    setCountdownStep(3);
+    soundService.playCountdownBeep(false);
+  };
+
+  const dismissControlsOverlay = () => {
+    if (!showControlsRef.current) return;
+    showControlsRef.current = false;
+    setShowControls(false);
+    startLaunchCountdown();
+  };
+
+  const pauseGame = (reason: 'MANUAL' | 'AUTO' = 'AUTO') => {
+    // In multiplayer mode, NEVER pause! "no modo multiplayer não deveria ter pausa. Acaba o tempo, acabou."
+    if (multiplayerService || soloFinalResultsRef.current || mpFinalResultsRef.current) return;
+    if (isPausedRef.current) {
+      if (reason === 'MANUAL' && pauseReasonRef.current !== 'MANUAL') {
+        pauseReasonRef.current = 'MANUAL';
+        setIsManualPaused(true);
+      }
+      return;
+    }
+    isPausedRef.current = true;
+    pauseReasonRef.current = reason;
+    setIsPaused(true);
+    if (reason === 'MANUAL') {
+      setIsManualPaused(true);
+    }
+    isPointerDownRef.current = false;
+    playerRef.current.clearTarget();
+    inputRef.current?.reset();
+    soundService.pauseBackgroundMusic();
+  };
+
+  const resumeGame = (forceManual: boolean = false) => {
+    if (mpFinalResultsRef.current || soloFinalResultsRef.current || multiplayerService) return;
+    if (document.hidden || !isPausedRef.current) return;
+    if (pauseReasonRef.current === 'MANUAL' && !forceManual) return;
+    isPausedRef.current = false;
+    pauseReasonRef.current = null;
+    setIsPaused(false);
+    setIsManualPaused(false);
+    soundService.resumeBackgroundMusic();
+  };
+
+  const pauseGameRef = useRef(pauseGame);
+  const resumeGameRef = useRef(resumeGame);
+  const dismissControlsOverlayRef = useRef(dismissControlsOverlay);
+  useEffect(() => {
+    pauseGameRef.current = pauseGame;
+    resumeGameRef.current = resumeGame;
+    dismissControlsOverlayRef.current = dismissControlsOverlay;
+  });
+
+  const finalizeSoloRace = () => {
+    if (multiplayerService || soloFinalResultsRef.current) return;
+
+    const summary = buildSoloRunSummary(
+      scoreRef.current,
+      initialBestScoreRef.current,
+      { ...runStatsRef.current }
+    );
+    LocalStorageService.saveScore(summary.score);
+    soloFinalResultsRef.current = summary;
+    setSoloFinalResults(summary);
+
+    // 1. Freeze player car, clear target, reset inputs
+    playerRef.current.speed = 0;
+    playerRef.current.clearTarget();
+    inputRef.current?.reset();
+
+    // 2. Pause game loop
+    isPausedRef.current = true;
+    pauseReasonRef.current = null;
+    setIsPaused(true);
+    setIsManualPaused(false);
+
+    // 3. Stop background music & engine audio nodes
+    soundService.stopBackgroundMusic();
+  };
+
+  const handleSoloPlayAgain = () => {
+    soundService.playUiSound();
+    soundService.stopBackgroundMusic();
+    onRematchRef.current?.();
+  };
 
   const finalizeMultiplayerRace = () => {
     if (!multiplayerService || mpFinalResultsRef.current) return;
@@ -312,7 +434,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (multiplayerService) {
         finalizeMultiplayerRace();
       } else {
-        onGameOverRef.current(scoreRef.current);
+        finalizeSoloRace();
       }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -335,34 +457,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       inputRef.current = new InputManager();
     }
 
-    const pauseGame = () => {
-      // In multiplayer mode, NEVER pause! "no modo multiplayer não deveria ter pausa. Acaba o tempo, acabou."
-      if (multiplayerService) return;
-      if (isPausedRef.current) return;
-      isPausedRef.current = true;
-      setIsPaused(true);
-      isPointerDownRef.current = false;
-      playerRef.current.clearTarget();
-      inputRef.current?.reset();
-      soundService.pauseBackgroundMusic();
-    };
-
-    const resumeGame = () => {
-      if (mpFinalResultsRef.current) return;
-      if (multiplayerService) return;
-      if (document.hidden || !isPausedRef.current) return;
-      isPausedRef.current = false;
-      setIsPaused(false);
-      soundService.resumeBackgroundMusic();
-    };
+    const handlePauseAuto = () => pauseGameRef.current('AUTO');
+    const handleResumeAuto = () => resumeGameRef.current(false);
 
     const handleVisibilityChange = () => {
       // In multiplayer mode, NEVER pause on tab switch!
       if (multiplayerService) return;
       if (document.hidden) {
-        pauseGame();
+        pauseGameRef.current('AUTO');
       } else {
-        resumeGame();
+        resumeGameRef.current(false);
       }
     };
 
@@ -405,9 +509,35 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const handleKeyDownDismiss = (e: KeyboardEvent) => {
       if (mpFinalResultsRef.current) return;
-      resumeGame();
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) {
-        setShowControls(false);
+      if (soloFinalResultsRef.current) {
+        if (e.code === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
+          soundService.playUiSound();
+          soundService.stopBackgroundMusic();
+          onRematchRef.current?.();
+        }
+        return;
+      }
+      if (
+        !multiplayerService &&
+        !showControlsRef.current &&
+        (e.code === 'Escape' || e.code === 'KeyP')
+      ) {
+        e.preventDefault();
+        soundService.playUiSound();
+        if (isPausedRef.current) {
+          resumeGameRef.current(true);
+        } else {
+          pauseGameRef.current('MANUAL');
+        }
+        return;
+      }
+      resumeGameRef.current(false);
+      if (
+        showControlsRef.current &&
+        ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'Enter'].includes(e.code)
+      ) {
+        dismissControlsOverlayRef.current();
       }
     };
     window.addEventListener('keydown', handleKeyDownDismiss);
@@ -416,23 +546,26 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       return target instanceof Element && Boolean(
         target.closest('.game-hud') ||
         target.closest('.quit-btn') ||
+        target.closest('.pause-btn') ||
         target.closest('.mute-btn') ||
         target.closest('.orientation-btn') ||
         target.closest('.rotate-prompt-overlay') ||
+        target.closest('.pause-overlay') ||
+        target.closest('.solo-results-overlay') ||
         target.closest('.mp-results-overlay')
       );
     };
 
     const handleMouseDown = (e: MouseEvent) => {
-      if (mpFinalResultsRef.current) return;
-      resumeGame();
-      if (isHudTarget(e.target)) return;
+      if (mpFinalResultsRef.current || soloFinalResultsRef.current) return;
+      resumeGameRef.current(false);
+      if (isHudTarget(e.target) || isPausedRef.current) return;
       isPointerDownRef.current = true;
       handleInteraction(e.clientX);
     };
 
     const handleMouseMove = (e: MouseEvent) => {
-      if (mpFinalResultsRef.current) return;
+      if (mpFinalResultsRef.current || soloFinalResultsRef.current || isPausedRef.current) return;
       if (isPointerDownRef.current) {
         handleInteraction(e.clientX);
       }
@@ -454,9 +587,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
 
     const handleTouchStart = (e: TouchEvent) => {
-      if (mpFinalResultsRef.current) return;
-      resumeGame();
-      if (isHudTarget(e.target)) return;
+      if (mpFinalResultsRef.current || soloFinalResultsRef.current) return;
+      resumeGameRef.current(false);
+      if (isHudTarget(e.target) || isPausedRef.current) return;
       isPointerDownRef.current = true;
       syncTouchBrake(e.touches);
       if (e.touches[0]) {
@@ -465,7 +598,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
 
     const handleTouchMove = (e: TouchEvent) => {
-      if (mpFinalResultsRef.current) return;
+      if (mpFinalResultsRef.current || soloFinalResultsRef.current || isPausedRef.current) return;
       syncTouchBrake(e.touches);
       if (isPointerDownRef.current && e.touches[0]) {
         handleInteraction(e.touches[0].clientX);
@@ -483,8 +616,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('blur', pauseGame);
-    window.addEventListener('focus', resumeGame);
+    window.addEventListener('blur', handlePauseAuto);
+    window.addEventListener('focus', handleResumeAuto);
     window.addEventListener('mousedown', handleMouseDown);
     window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('mouseup', handleMouseUp);
@@ -493,6 +626,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     window.addEventListener('touchend', handleTouchEnd);
 
     soundService.startBackgroundMusic();
+    if (!showControlsRef.current && !hasPlayedInitialCountdownRef.current) {
+      hasPlayedInitialCountdownRef.current = true;
+      soundService.playCountdownBeep(false);
+    }
 
     const startTime = Date.now();
     const timer = setInterval(() => {
@@ -505,7 +642,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           clearInterval(timer);
         }
       } else {
-        if (isPausedRef.current) return;
+        if (
+          isPausedRef.current ||
+          showControlsRef.current ||
+          countdownRemainingRef.current > 0 ||
+          soloFinalResultsRef.current
+        ) {
+          return;
+        }
         setTimeLeft(prev => {
           if (prev <= 1) {
             clearInterval(timer);
@@ -515,8 +659,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         });
       }
     }, 1000);
-
-    const controlsTimer = setTimeout(() => setShowControls(false), 4000);
 
     let pingInterval: ReturnType<typeof setInterval> | null = null;
     if (multiplayerService) {
@@ -534,8 +676,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('blur', pauseGame);
-      window.removeEventListener('focus', resumeGame);
+      window.removeEventListener('blur', handlePauseAuto);
+      window.removeEventListener('focus', handleResumeAuto);
       window.removeEventListener('resize', handleResize);
       window.visualViewport?.removeEventListener('resize', handleResize);
       window.removeEventListener('orientationchange', handleOrientationChange);
@@ -551,7 +693,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       window.removeEventListener('touchend', handleTouchEnd);
       clearInterval(timer);
       if (pingInterval) clearInterval(pingInterval);
-      clearTimeout(controlsTimer);
       soundService.stopBackgroundMusic();
       if (inputRef.current) {
         inputRef.current.destroy();
@@ -596,12 +737,66 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   };
 
   const update = (dt: number) => {
-    if (isPausedRef.current || mpFinalResultsRef.current) return;
+    if (isPausedRef.current || mpFinalResultsRef.current || soloFinalResultsRef.current) return;
     const player = playerRef.current;
     if (!inputRef.current) return;
     const input = inputRef.current.getMovementInput();
     const tileMap = tileMapRef.current;
     const entityManager = entityManagerRef.current;
+
+    if (showControlsRef.current) {
+      player.speed = 0;
+      soundService.updateEngineSound(0, 0, false);
+      return;
+    }
+
+    if (countdownRemainingRef.current > 0) {
+      player.speed = 0;
+      player.isBraking = false;
+      const revving = input.forward || isPointerDownRef.current;
+      soundService.updateEngineSound(revving ? 230 : 30, 0, false);
+
+      countdownRemainingRef.current = Math.max(0, countdownRemainingRef.current - dt);
+      if (countdownRemainingRef.current > 0) {
+        const nextDigit = Math.ceil(countdownRemainingRef.current / COUNTDOWN_STEP_SEC) as 3 | 2 | 1;
+        if (nextDigit < lastCountdownDigitRef.current) {
+          lastCountdownDigitRef.current = nextDigit;
+          setCountdownStep(nextDigit);
+          soundService.playCountdownBeep(false);
+        }
+        return;
+      }
+
+      lastCountdownDigitRef.current = 0;
+      goBannerRemainingRef.current = GO_BANNER_SEC;
+      setCountdownStep('GO');
+      soundService.playCountdownBeep(true);
+
+      const wantsTurboStart = input.forward || isPointerDownRef.current;
+      if (wantsTurboStart) {
+        player.speed = player.maxSpeed * 1.1;
+        if (!multiplayerService) {
+          runStatsRef.current.turboStart = true;
+        }
+        soundService.playTurboStartSound();
+        const canvas = canvasRef.current;
+        const W = canvas ? canvas.width : window.innerWidth;
+        const H = canvas ? canvas.height : window.innerHeight;
+        popupsRef.current.push({
+          id: nextPopupIdRef.current++,
+          text: 'TURBO START!',
+          color: '#ffbe0b',
+          x: W * 0.5,
+          y: H < 520 ? H - 110 : H - 140,
+          life: 1.1,
+        });
+      }
+    } else if (goBannerRemainingRef.current > 0) {
+      goBannerRemainingRef.current = Math.max(0, goBannerRemainingRef.current - dt);
+      if (goBannerRemainingRef.current === 0) {
+        setCountdownStep(null);
+      }
+    }
 
     const oldX = player.x;
     const oldY = player.y;
@@ -748,6 +943,36 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         } else if (entity.type === 'CAR') {
           comboCountRef.current = 0;
           comboTimerRef.current = 0;
+        }
+
+        if (!multiplayerService) {
+          if (entity.type === 'PERSON') runStatsRef.current.persons += 1;
+          else if (entity.type === 'BIKE') runStatsRef.current.bikes += 1;
+          else if (entity.type === 'MOTORCYCLE') runStatsRef.current.motorcycles += 1;
+          else if (entity.type === 'CAR') runStatsRef.current.cars += 1;
+          runStatsRef.current.maxCombo = Math.max(runStatsRef.current.maxCombo, comboCountRef.current);
+
+          const nextScore = scoreRef.current + totalPoints;
+          if (
+            initialBestScoreRef.current !== null &&
+            !recordBrokenRef.current &&
+            nextScore > initialBestScoreRef.current
+          ) {
+            recordBrokenRef.current = true;
+            setRecordBroken(true);
+            soundService.playNewRecordSound();
+            if (canvas) {
+              popupsRef.current.push({
+                id: nextPopupIdRef.current++,
+                text: 'NOVO RECORDE!',
+                color: '#ffbe0b',
+                x: W * 0.5,
+                y: carFrontY - 52,
+                life: 1.3,
+              });
+            }
+          }
+          scoreRef.current = nextScore;
         }
 
         setScore(prev => prev + totalPoints);
@@ -1018,7 +1243,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           className="controls-overlay"
           onClick={() => {
             soundService.playUiSound();
-            setShowControls(false);
+            dismissControlsOverlay();
           }}
         >
           <div className="controls-card">
@@ -1027,6 +1252,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             <p><strong>A / D</strong> or <strong>LEFT / RIGHT ARROWS</strong> TO STEER</p>
             <p><strong>HOLD LEFT / RIGHT SCREEN</strong> TO STEER (TOUCH/MOUSE)</p>
             <p><strong>W / UP</strong> NITRO BOOST &bull; <strong>S / DOWN / 2-FINGER TOUCH</strong> BRAKE / REV</p>
+            <p><strong>ESC / P</strong> PAUSE</p>
 
             <div className="scoring-guide">
               <p className="scoring-title">TARGET DATA</p>
@@ -1036,7 +1262,128 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               <div className="score-item car">TRAFFIC CAR: <span className="pts penalty">-5 PTS</span></div>
             </div>
 
-            <p className="hint">Tap or press any key to launch</p>
+            <p className="hint">Tap or press any key to launch (ESC / P to pause)</p>
+          </div>
+        </div>
+      )}
+
+      {!showControls && countdownStep !== null && !soloFinalResults && !mpFinalResults && (
+        <div className="countdown-overlay" aria-live="assertive">
+          <div className={`countdown-digit ${countdownStep === 'GO' ? 'is-go' : ''}`}>
+            {countdownStep === 'GO' ? 'GO!' : countdownStep}
+          </div>
+        </div>
+      )}
+
+      {!multiplayerService && isManualPaused && !soloFinalResults && (
+        <div className="pause-overlay" role="dialog" aria-modal="true" aria-label="Jogo Pausado">
+          <div className="pause-card">
+            <h2 className="pause-title">JOGO PAUSADO</h2>
+            <div className="pause-actions">
+              <button
+                className="pause-action-btn resume-btn"
+                onClick={() => {
+                  soundService.playUiSound();
+                  resumeGame(true);
+                }}
+              >
+                CONTINUAR
+              </button>
+              <button
+                className="pause-action-btn restart-btn"
+                onClick={handleSoloPlayAgain}
+              >
+                REINICIAR
+              </button>
+              <button
+                className="pause-action-btn menu-btn-pause"
+                onClick={() => {
+                  soundService.playUiSound();
+                  soundService.stopBackgroundMusic();
+                  if (onBackToMenu) {
+                    onBackToMenu();
+                    return;
+                  }
+                  onGameOverRef.current(scoreRef.current);
+                }}
+              >
+                VOLTAR AO MENU
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {soloFinalResults && (
+        <div className="solo-results-overlay" role="dialog" aria-modal="true" aria-label="Fim da Corrida">
+          <div className="solo-results-card">
+            <h2 className="solo-results-title">FIM DA CORRIDA!</h2>
+            <div className="solo-results-hero">
+              <div className={`solo-grade-badge grade-${soloFinalResults.grade.toLowerCase()}`}>
+                NOTA {soloFinalResults.grade}
+              </div>
+              <div className="solo-final-score">{soloFinalResults.score} PTS</div>
+            </div>
+
+            {soloFinalResults.isNewRecord ? (
+              <div className="solo-record-badge">🏆 NOVO RECORDE!</div>
+            ) : soloFinalResults.previousBest !== null ? (
+              <p className="solo-prev-best">RECORDE ANTERIOR: {soloFinalResults.previousBest} PTS</p>
+            ) : null}
+
+            <div className="solo-title-box">
+              <div className="solo-award-title">{soloFinalResults.title}</div>
+              <div className="solo-award-subtitle">{soloFinalResults.titleSubtitle}</div>
+            </div>
+
+            <div className="solo-stats-grid">
+              <div className="solo-stat-item">
+                <span className="solo-stat-label">PEDESTRES</span>
+                <span className="solo-stat-value">{soloFinalResults.stats.persons}</span>
+              </div>
+              <div className="solo-stat-item">
+                <span className="solo-stat-label">BIKES</span>
+                <span className="solo-stat-value">{soloFinalResults.stats.bikes}</span>
+              </div>
+              <div className="solo-stat-item">
+                <span className="solo-stat-label">MOTOS</span>
+                <span className="solo-stat-value">{soloFinalResults.stats.motorcycles}</span>
+              </div>
+              <div className="solo-stat-item">
+                <span className="solo-stat-label">CARROS</span>
+                <span className="solo-stat-value penalty">{soloFinalResults.stats.cars}</span>
+              </div>
+              <div className="solo-stat-item">
+                <span className="solo-stat-label">MAIOR COMBO</span>
+                <span className="solo-stat-value">x{soloFinalResults.stats.maxCombo}</span>
+              </div>
+              <div className="solo-stat-item">
+                <span className="solo-stat-label">TURBO START</span>
+                <span className="solo-stat-value">
+                  {soloFinalResults.stats.turboStart ? 'SIM ⚡' : 'NÃO'}
+                </span>
+              </div>
+            </div>
+
+            <div className="solo-results-actions">
+              <button className="solo-rematch-btn" onClick={handleSoloPlayAgain}>
+                JOGAR NOVAMENTE 🏁
+              </button>
+              <button
+                className="solo-menu-btn"
+                onClick={() => {
+                  soundService.playUiSound();
+                  soundService.stopBackgroundMusic();
+                  if (onBackToMenu) {
+                    onBackToMenu();
+                    return;
+                  }
+                  onGameOverRef.current(soloFinalResults.score);
+                }}
+              >
+                VOLTAR AO MENU
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1181,7 +1528,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               <span className="mp-hud-score-val">{score} PTS</span>
             </div>
           ) : (
-            <div className="hud-item score">SCORE: {score}</div>
+            <div className="hud-item score">
+              <span>SCORE: {score}</span>
+              {initialBestScoreRef.current !== null && (
+                <span className={`best-score-label ${recordBroken ? 'is-new-record' : ''}`}>
+                  {recordBroken ? '★ NEW BEST!' : `BEST: ${initialBestScoreRef.current}`}
+                </span>
+              )}
+            </div>
           )}
           <div className="hud-item speed">
             <div className="tach-row">
@@ -1196,6 +1550,24 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         <div className="hud-group right">
           <div className="hud-item timer">TIME: {Math.floor(timeLeft / 60)}:{(timeLeft % 60).toString().padStart(2, '0')}</div>
           <div className="hud-actions-row">
+            {!multiplayerService && (
+              <button
+                className="pause-btn"
+                title="Pausar Jogo (Esc/P)"
+                aria-label="Pausar Jogo"
+                onClick={() => {
+                  if (showControlsRef.current || soloFinalResultsRef.current) return;
+                  soundService.playUiSound();
+                  if (isPausedRef.current) {
+                    resumeGame(true);
+                  } else {
+                    pauseGame('MANUAL');
+                  }
+                }}
+              >
+                ⏸️
+              </button>
+            )}
             <button
               className="mute-btn"
               title="Alternar Áudio"

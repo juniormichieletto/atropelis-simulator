@@ -58,6 +58,12 @@ export const LocalStorageService = {
     localStorage.removeItem(getScoresKey());
   },
 
+  getBestSoloScore(): number | null {
+    const scores = this.getScores();
+    if (scores.length === 0) return null;
+    return scores.reduce((best, entry) => Math.max(best, entry.points), -Infinity);
+  },
+
   saveMultiplayerScore(points: number, rank: number = 1, playersCount: number = 1): void {
     const name = this.getName() || 'Unknown';
     const scores = this.getMultiplayerScores();

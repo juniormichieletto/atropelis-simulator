@@ -103,4 +103,30 @@ describe('SoundService', () => {
     soundService.setMuted(false);
     expect(localStorage.getItem('atropelis_beta_muted')).toBe('false');
   });
+
+  it('plays countdown, turbo start, and new record sounds and suppresses them when muted', () => {
+    soundService.playCountdownBeep(false);
+    const ctx = (soundService as unknown as { audioCtx: AudioContext }).audioCtx;
+    expect(ctx.createOscillator).toHaveBeenCalledTimes(1);
+
+    vi.mocked(ctx.createOscillator).mockClear();
+    soundService.playCountdownBeep(true);
+    expect(ctx.createOscillator).toHaveBeenCalledTimes(2);
+
+    vi.mocked(ctx.createOscillator).mockClear();
+    soundService.playTurboStartSound();
+    expect(ctx.createOscillator).toHaveBeenCalledTimes(1);
+
+    vi.mocked(ctx.createOscillator).mockClear();
+    soundService.playNewRecordSound();
+    expect(ctx.createOscillator).toHaveBeenCalledTimes(4);
+
+    vi.mocked(ctx.createOscillator).mockClear();
+    soundService.setMuted(true);
+    soundService.playCountdownBeep(false);
+    soundService.playCountdownBeep(true);
+    soundService.playTurboStartSound();
+    soundService.playNewRecordSound();
+    expect(ctx.createOscillator).not.toHaveBeenCalled();
+  });
 });

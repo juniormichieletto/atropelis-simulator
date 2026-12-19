@@ -56,6 +56,20 @@
 .score {
   color: #00e5ff;
   border-color: #00e5ff;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.best-score-label {
+  font-size: 8px;
+  color: #a5b4fc;
+  letter-spacing: 0.5px;
+}
+
+.best-score-label.is-new-record {
+  color: #ffbe0b;
+  text-shadow: 0 0 8px rgba(255, 190, 11, 0.75);
 }
 
 .speed {
@@ -531,6 +545,7 @@ tr.is-disconnected {
   pointer-events: auto;
 }
 
+.pause-btn,
 .mute-btn,
 .orientation-btn {
   background-color: #8e44ad;
@@ -547,6 +562,16 @@ tr.is-disconnected {
   justify-content: center;
 }
 
+.pause-btn {
+  background-color: #24194a;
+  border-color: #ffbe0b;
+}
+
+.pause-btn:hover {
+  background-color: #ffbe0b;
+  color: #09051d;
+}
+
 .mute-btn {
   background-color: #102a43;
   border-color: #00e5ff;
@@ -560,9 +585,309 @@ tr.is-disconnected {
   background-color: #be2edd;
 }
 
+.pause-btn:active,
 .mute-btn:active,
 .orientation-btn:active {
   transform: scale(0.95);
+}
+
+/* 3-2-1-GO! Launch Countdown */
+.countdown-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 80;
+}
+
+.countdown-digit {
+  font-family: 'Press Start 2P', monospace;
+  font-size: clamp(48px, 12vw, 108px);
+  color: #00e5ff;
+  text-shadow:
+    0 0 24px rgba(0, 229, 255, 0.85),
+    6px 6px 0px #09051d,
+    10px 10px 0px rgba(255, 42, 133, 0.65);
+  animation: countdownPop 0.35s ease-out;
+}
+
+.countdown-digit.is-go {
+  color: #ffbe0b;
+  text-shadow:
+    0 0 28px rgba(255, 190, 11, 0.9),
+    6px 6px 0px #ff2a85,
+    10px 10px 0px #09051d;
+}
+
+@keyframes countdownPop {
+  0% { transform: scale(1.45); opacity: 0.4; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+/* Manual Pause Overlay (Solo) */
+.pause-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(5, 2, 20, 0.82);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 105;
+  pointer-events: auto;
+}
+
+.pause-card {
+  background: #09051d;
+  border: 4px solid #ffbe0b;
+  box-shadow: 0 0 25px rgba(255, 190, 11, 0.4), 8px 8px 0px #ff2a85;
+  border-radius: 8px;
+  padding: 26px 30px;
+  width: min(90%, 360px);
+  text-align: center;
+  font-family: 'Press Start 2P', monospace;
+}
+
+.pause-title {
+  color: #ffbe0b;
+  font-size: 16px;
+  margin: 0 0 20px 0;
+  text-shadow: 3px 3px 0px #ff2a85;
+}
+
+.pause-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pause-action-btn {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 10px;
+  padding: 13px 16px;
+  border: 2px solid #fff;
+  cursor: pointer;
+  color: #fff;
+  box-shadow: 4px 4px 0px #050210;
+  transition: transform 0.15s ease;
+}
+
+.pause-action-btn:hover {
+  transform: translateY(-2px);
+}
+
+.pause-action-btn.resume-btn {
+  background: linear-gradient(135deg, #00e5ff 0%, #00f5d4 100%);
+  color: #09051d;
+}
+
+.pause-action-btn.restart-btn {
+  background: #ffbe0b;
+  color: #09051d;
+}
+
+.pause-action-btn.menu-btn-pause {
+  background: #ff2a85;
+}
+
+/* Solo Final Results Modal */
+.solo-results-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(5, 2, 20, 0.92);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+  backdrop-filter: blur(4px);
+  pointer-events: auto;
+}
+
+.solo-results-card {
+  background: #09051d;
+  border: 3px solid #00e5ff;
+  box-shadow: 0 0 28px rgba(0, 229, 255, 0.45), 8px 8px 0px #ff2a85;
+  border-radius: 8px;
+  padding: 22px 24px;
+  max-width: 480px;
+  width: 92%;
+  max-height: 92dvh;
+  overflow-y: auto;
+  text-align: center;
+  font-family: 'Press Start 2P', monospace;
+  color: #fff;
+}
+
+.solo-results-title {
+  color: #ff2a85;
+  font-size: 16px;
+  margin: 0 0 12px 0;
+  text-shadow: 0 0 8px #ff2a85;
+}
+
+.solo-results-hero {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.solo-grade-badge {
+  padding: 8px 14px;
+  border: 2px solid #fff;
+  font-size: 12px;
+  border-radius: 4px;
+}
+
+.solo-grade-badge.grade-s {
+  background: rgba(255, 190, 11, 0.22);
+  border-color: #ffbe0b;
+  color: #ffbe0b;
+  box-shadow: 0 0 14px rgba(255, 190, 11, 0.6);
+}
+
+.solo-grade-badge.grade-a {
+  background: rgba(0, 245, 212, 0.18);
+  border-color: #00f5d4;
+  color: #00f5d4;
+}
+
+.solo-grade-badge.grade-b {
+  background: rgba(0, 229, 255, 0.18);
+  border-color: #00e5ff;
+  color: #00e5ff;
+}
+
+.solo-grade-badge.grade-c {
+  background: rgba(165, 180, 252, 0.18);
+  border-color: #a5b4fc;
+  color: #a5b4fc;
+}
+
+.solo-grade-badge.grade-d {
+  background: rgba(255, 42, 133, 0.18);
+  border-color: #ff2a85;
+  color: #ff70a6;
+}
+
+.solo-final-score {
+  font-size: 18px;
+  color: #00e5ff;
+  text-shadow: 0 0 10px rgba(0, 229, 255, 0.55);
+}
+
+.solo-record-badge {
+  display: inline-block;
+  padding: 6px 12px;
+  background: rgba(255, 190, 11, 0.2);
+  border: 2px solid #ffbe0b;
+  color: #ffbe0b;
+  font-size: 9px;
+  border-radius: 4px;
+  margin-bottom: 10px;
+  text-shadow: 0 0 8px rgba(255, 190, 11, 0.5);
+}
+
+.solo-prev-best {
+  color: #94a3b8;
+  font-size: 8px;
+  margin: 0 0 10px 0;
+}
+
+.solo-title-box {
+  background: rgba(255, 42, 133, 0.12);
+  border: 2px dashed #ff2a85;
+  border-radius: 4px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+}
+
+.solo-award-title {
+  color: #ffbe0b;
+  font-size: 11px;
+  margin-bottom: 6px;
+}
+
+.solo-award-subtitle {
+  color: #cbd5e1;
+  font-family: sans-serif;
+  font-size: 12px;
+}
+
+.solo-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.solo-stat-item {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid #33235b;
+  border-radius: 4px;
+  padding: 8px 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 7px;
+}
+
+.solo-stat-label {
+  color: #cbd5e1;
+}
+
+.solo-stat-value {
+  color: #00f5d4;
+  font-weight: bold;
+}
+
+.solo-stat-value.penalty {
+  color: #ff2a85;
+}
+
+.solo-results-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.solo-rematch-btn {
+  width: 100%;
+  background: linear-gradient(135deg, #00e5ff 0%, #00f5d4 100%);
+  color: #09051d;
+  border: 2px solid #fff;
+  font-family: 'Press Start 2P', monospace;
+  font-size: 11px;
+  padding: 13px 18px;
+  cursor: pointer;
+  border-radius: 4px;
+  box-shadow: 0 0 14px rgba(0, 245, 212, 0.55);
+}
+
+.solo-rematch-btn:hover {
+  background: linear-gradient(135deg, #ffbe0b 0%, #00f5d4 100%);
+  transform: translateY(-2px);
+}
+
+.solo-menu-btn {
+  width: 100%;
+  background: #ff2a85;
+  color: #fff;
+  border: 2px solid #ff70a6;
+  font-family: 'Press Start 2P', monospace;
+  font-size: 10px;
+  padding: 12px 18px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.solo-menu-btn:hover {
+  background: #ff4797;
+  transform: translateY(-2px);
 }
 
 .rotate-prompt-overlay {
@@ -644,12 +969,29 @@ tr.is-disconnected {
     left: 10px;
     right: 10px;
   }
+  .pause-btn,
   .mute-btn,
   .orientation-btn,
   .quit-btn {
     padding: 8px 10px;
     font-size: 9px;
     border-width: 2px;
+  }
+  .best-score-label {
+    font-size: 6px;
+  }
+  .solo-results-card {
+    padding: 14px;
+  }
+  .solo-results-title {
+    font-size: 12px;
+  }
+  .solo-final-score {
+    font-size: 14px;
+  }
+  .solo-stat-item {
+    font-size: 6px;
+    padding: 6px 8px;
   }
   .controls-card {
     padding: 1.2rem;
@@ -705,12 +1047,47 @@ tr.is-disconnected {
   .rpm-bar-track {
     height: 4px;
   }
+  .pause-btn,
   .mute-btn,
   .orientation-btn,
   .quit-btn {
     padding: 6px 10px;
     font-size: 8px;
     border-width: 2px;
+  }
+  .best-score-label {
+    font-size: 6px;
+  }
+  .solo-results-card {
+    padding: 12px 16px;
+  }
+  .solo-results-title {
+    font-size: 11px;
+    margin-bottom: 6px;
+  }
+  .solo-final-score {
+    font-size: 13px;
+  }
+  .solo-stats-grid {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 5px;
+    margin-bottom: 10px;
+  }
+  .solo-stat-item {
+    font-size: 6px;
+    padding: 5px 6px;
+  }
+  .solo-title-box {
+    padding: 6px 10px;
+    margin-bottom: 8px;
+  }
+  .solo-rematch-btn {
+    font-size: 9px;
+    padding: 9px 14px;
+  }
+  .solo-menu-btn {
+    font-size: 8px;
+    padding: 8px 14px;
   }
   .controls-overlay {
     transform: scale(0.75);
