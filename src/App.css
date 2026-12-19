@@ -31,3 +31,20 @@
   font-family: 'Courier New', Courier, monospace;
   font-weight: bold;
 }
+
+.beta-env-badge {
+  position: fixed;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 200;
+  pointer-events: none;
+  background: rgba(9, 5, 29, 0.88);
+  color: #ffbe0b;
+  border: 2px solid #ff2a85;
+  box-shadow: 0 0 10px rgba(255, 42, 133, 0.45);
+  padding: 4px 10px;
+  font-family: 'Press Start 2P', monospace;
+  font-size: 9px;
+  letter-spacing: 1px;
+}

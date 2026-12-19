@@ -7,6 +7,7 @@ describe('SoundService', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     soundService.setMuted(false);
     localStorage.clear();
     soundService.stopBackgroundMusic();
@@ -91,5 +92,15 @@ describe('SoundService', () => {
     expect(localStorage.getItem('atropelis_muted')).toBe('false');
     // Unmuting while music is playing restarts engine oscillators
     expect(ctx.createOscillator).toHaveBeenCalled();
+  });
+
+  it('persists mute state under atropelis_beta_muted when VITE_APP_ENV is beta', () => {
+    vi.stubEnv('VITE_APP_ENV', 'beta');
+    soundService.setMuted(true);
+    expect(localStorage.getItem('atropelis_beta_muted')).toBe('true');
+    expect(localStorage.getItem('atropelis_muted')).toBeNull();
+
+    soundService.setMuted(false);
+    expect(localStorage.getItem('atropelis_beta_muted')).toBe('false');
   });
 });

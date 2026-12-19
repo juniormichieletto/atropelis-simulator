@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { MultiplayerService, MULTIPLAYER_CAR_COLORS } from '../MultiplayerService';
 
 vi.mock('trystero', () => {
@@ -19,6 +19,9 @@ vi.mock('trystero', () => {
 });
 
 describe('MultiplayerService', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
   it('initializes with default player name, random id, and primary color', () => {
     const service = new MultiplayerService('TestPlayer');
     expect(service.myName).toBe('TestPlayer');
@@ -262,5 +265,27 @@ describe('MultiplayerService', () => {
 
     service.leave();
     expect(service.raceId).toBe(0);
+  });
+
+  it('uses isolated P2P appId in beta environment and default appId in production', async () => {
+    const trystero = await import('trystero');
+    vi.mocked(trystero.joinRoom).mockClear();
+
+    const prodService = new MultiplayerService('ProdRacer');
+    await prodService.join('PROD1', true);
+    expect(trystero.joinRoom).toHaveBeenLastCalledWith(
+      { appId: 'atropelis-simulator-p2p' },
+      'PROD1'
+    );
+    prodService.leave();
+
+    vi.stubEnv('VITE_APP_ENV', 'beta');
+    const betaService = new MultiplayerService('BetaRacer');
+    await betaService.join('BETA1', true);
+    expect(trystero.joinRoom).toHaveBeenLastCalledWith(
+      { appId: 'atropelis-simulator-p2p-beta' },
+      'BETA1'
+    );
+    betaService.leave();
   });
 });

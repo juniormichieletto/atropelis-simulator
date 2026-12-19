@@ -1,3 +1,5 @@
+import { getStoragePrefix } from '../config/appEnv';
+
 class SoundService {
   private audioCtx: AudioContext | null = null;
   private musicInterval: number | null = null;
@@ -13,9 +15,13 @@ class SoundService {
   private engineFilter: BiquadFilterNode | null = null;
   private engineGain: GainNode | null = null;
 
+  private getMuteStorageKey(): string {
+    return `${getStoragePrefix()}muted`;
+  }
+
   constructor() {
     try {
-      this.muted = localStorage.getItem('atropelis_muted') === 'true';
+      this.muted = localStorage.getItem(this.getMuteStorageKey()) === 'true';
     } catch {
       this.muted = false;
     }
@@ -28,7 +34,7 @@ class SoundService {
   setMuted(muted: boolean): void {
     this.muted = muted;
     try {
-      localStorage.setItem('atropelis_muted', muted ? 'true' : 'false');
+      localStorage.setItem(this.getMuteStorageKey(), muted ? 'true' : 'false');
     } catch {
       // Ignore storage errors
     }

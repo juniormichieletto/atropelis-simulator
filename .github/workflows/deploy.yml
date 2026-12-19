@@ -2,7 +2,7 @@ name: Build and Deploy to GitHub Pages
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "staging" ]
   workflow_dispatch:
 
 permissions:
@@ -18,23 +18,73 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout production (main)
         uses: actions/checkout@v4
-      
+        with:
+          ref: ${{ github.ref == 'refs/heads/main' && github.sha || 'main' }}
+          path: prod
+
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: 'npm'
+          cache-dependency-path: 'prod/package-lock.json'
 
-      - name: Install dependencies
-        run: npm install
+      - name: Install production dependencies
+        working-directory: prod
+        run: npm ci
 
-      - name: Run unit tests
+      - name: Run production unit tests
+        working-directory: prod
         run: npm test
 
-      - name: Build
+      - name: Build production
+        working-directory: prod
         run: npm run build
+
+      - name: Check if staging branch exists
+        id: check_staging
+        working-directory: prod
+        run: |
+          if git ls-remote --exit-code --heads origin staging > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout beta (staging)
+        if: steps.check_staging.outputs.exists == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref == 'refs/heads/staging' && github.sha || 'staging' }}
+          path: beta
+
+      - name: Install beta dependencies
+        if: steps.check_staging.outputs.exists == 'true'
+        working-directory: beta
+        run: npm ci
+
+      - name: Run beta unit tests
+        if: steps.check_staging.outputs.exists == 'true'
+        working-directory: beta
+        run: npm test
+
+      - name: Build beta
+        if: steps.check_staging.outputs.exists == 'true'
+        working-directory: beta
+        env:
+          VITE_APP_ENV: beta
+        run: npm run build
+
+      - name: Combine production and beta artifacts
+        run: |
+          mkdir -p pages-dist
+          cp -r prod/dist/. pages-dist/
+          if [ "${{ steps.check_staging.outputs.exists }}" = "true" ]; then
+            mkdir -p pages-dist/beta
+            cp -r beta/dist/. pages-dist/beta/
+          fi
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
@@ -42,7 +92,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: './dist'
+          path: './pages-dist'
 
   deploy:
     environment:

@@ -11,6 +11,8 @@ describe('App & GameCanvas Integration', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
+    document.title = 'atropelis-simulator';
     vi.useRealTimers();
   });
 
@@ -157,5 +159,17 @@ describe('App & GameCanvas Integration', () => {
     fireEvent.change(screen.getByPlaceholderText(/PILOT NAME/i), { target: { value: 'NEW_ACE' } });
     fireEvent.click(screen.getByRole('button', { name: /ENGAGE/i }));
     expect(screen.getByText(/START NEW GAME/i)).toBeInTheDocument();
+  });
+
+  it('hides the BETA badge in production and displays it with updated title in beta mode', () => {
+    const { unmount } = render(<App />);
+    expect(screen.queryByRole('status', { name: /Ambiente de Testes Beta/i })).not.toBeInTheDocument();
+    expect(document.title).not.toContain('[BETA]');
+    unmount();
+
+    vi.stubEnv('VITE_APP_ENV', 'beta');
+    render(<App />);
+    expect(screen.getByRole('status', { name: /Ambiente de Testes Beta/i })).toHaveTextContent('BETA');
+    expect(document.title).toBe('[BETA] Atropelis Simulator');
   });
 });

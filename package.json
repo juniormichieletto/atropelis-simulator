@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:beta": "VITE_APP_ENV=beta vite",
     "build": "tsc -b && vite build",
+    "build:beta": "tsc -b && VITE_APP_ENV=beta vite build",
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "vitest run",

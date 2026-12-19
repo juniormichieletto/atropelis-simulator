@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import './App.css';
+import { isBetaEnv } from './config/appEnv';
 import { NameEntryView } from './components/NameEntryView/NameEntryView';
 import { MenuView } from './components/MenuView/MenuView';
 import { ScoreboardView } from './components/ScoreboardView/ScoreboardView';
@@ -11,6 +12,14 @@ import { MultiplayerService } from './services/MultiplayerService';
 type View = 'NAME_ENTRY' | 'MENU' | 'GAME' | 'SCOREBOARD' | 'MULTIPLAYER_LOBBY' | 'MULTIPLAYER_GAME';
 
 function App() {
+  const betaMode = isBetaEnv();
+
+  useEffect(() => {
+    if (betaMode) {
+      document.title = '[BETA] Atropelis Simulator';
+    }
+  }, [betaMode]);
+
   const [initialRoom, setInitialRoom] = useState<string>(() => {
     const queryParams = new URLSearchParams(window.location.search);
     return queryParams.get('room') || queryParams.get('sala') || '';
@@ -85,6 +94,11 @@ function App() {
   return (
     <div className="app-container">
       <div className="crt-overlay"></div>
+      {betaMode && (
+        <div className="beta-env-badge" role="status" aria-label="Ambiente de Testes Beta">
+          BETA
+        </div>
+      )}
       {currentView === 'NAME_ENTRY' && (
         <NameEntryView onNameSubmitted={handleNameSubmitted} />
       )}
