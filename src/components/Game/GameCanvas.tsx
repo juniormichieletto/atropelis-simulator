@@ -16,6 +16,13 @@ import {
   type SoloRunStats,
   type SoloRunSummary,
 } from './SoloRunStats';
+import {
+  COMBO_WINDOW_SEC,
+  calculateComboScore,
+  getComboTier,
+  getRadarEntityStyle,
+  type ComboMultiplier,
+} from './ComboSystem';
 
 const COUNTDOWN_STEP_SEC = 0.6;
 const COUNTDOWN_TOTAL_SEC = COUNTDOWN_STEP_SEC * 3;
@@ -85,6 +92,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const recordBrokenRef = useRef(false);
   const [recordBroken, setRecordBroken] = useState(false);
   const runStatsRef = useRef<SoloRunStats>(createEmptySoloRunStats());
+  const [comboState, setComboState] = useState<{
+    hits: number;
+    multiplier: ComboMultiplier;
+    isOverdrive: boolean;
+  }>({ hits: 0, multiplier: 1, isOverdrive: false });
+  const comboBarFillRef = useRef<HTMLDivElement>(null);
+  const radarPulseRef = useRef(0);
   const [liveMpScores, setLiveMpScores] = useState<MpLeaderboardRacer[]>([]);
   const [showRotatePrompt, setShowRotatePrompt] = useState(false);
   const [isMuted, setIsMuted] = useState(() => soundService.isMuted());
@@ -247,6 +261,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     dismissControlsOverlayRef.current = dismissControlsOverlay;
   });
 
+  const resetComboState = () => {
+    comboCountRef.current = 0;
+    comboTimerRef.current = 0;
+    setComboState({ hits: 0, multiplier: 1, isOverdrive: false });
+  };
+
   const finalizeSoloRace = () => {
     if (multiplayerService || soloFinalResultsRef.current) return;
 
@@ -258,6 +278,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     LocalStorageService.saveScore(summary.score);
     soloFinalResultsRef.current = summary;
     setSoloFinalResults(summary);
+    resetComboState();
 
     // 1. Freeze player car, clear target, reset inputs
     playerRef.current.speed = 0;
@@ -308,6 +329,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const finalResults = { rank: myRank, racers: sorted };
     mpFinalResultsRef.current = finalResults;
     setMpFinalResults(finalResults);
+    resetComboState();
 
     // 1. Freeze player car, clear target, reset inputs
     playerRef.current.speed = 0;
@@ -860,7 +882,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
     }
 
-    // Update screen shake timer, combo decay & floating score popups
+    // Update screen shake timer, radar pulse, combo decay & floating score popups
+    radarPulseRef.current += dt;
     if (shakeTimerRef.current > 0) {
       shakeTimerRef.current = Math.max(0, shakeTimerRef.current - dt);
     }
@@ -869,6 +892,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       comboTimerRef.current = Math.max(0, comboTimerRef.current - dt);
       if (comboTimerRef.current === 0) {
         comboCountRef.current = 0;
+        setComboState({ hits: 0, multiplier: 1, isOverdrive: false });
       }
     }
 
@@ -932,17 +956,28 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         // Hit! Launch entity into 3D accident flight right from the front bumper
         let totalPoints = entity.points;
         let popupText = `${entity.points > 0 ? '+' : ''}${entity.points} PTS`;
+        let popupColor = '#ff2a85';
+        let hadActiveCombo = false;
+
         if (entity.points > 0) {
           comboCountRef.current += 1;
-          comboTimerRef.current = 2.5;
-          if (comboCountRef.current >= 2) {
-            const comboBonus = Math.min(3, comboCountRef.current - 1);
-            totalPoints += comboBonus;
-            popupText = `+${totalPoints} PTS (x${comboCountRef.current})`;
-          }
+          comboTimerRef.current = COMBO_WINDOW_SEC;
+          const comboScore = calculateComboScore(entity.points, comboCountRef.current);
+          const tier = getComboTier(comboCountRef.current);
+          totalPoints = comboScore.totalPoints;
+          popupColor = tier.color;
+          popupText =
+            comboScore.multiplier >= 2
+              ? `+${totalPoints} PTS (${tier.label})`
+              : `+${totalPoints} PTS`;
+          setComboState({
+            hits: comboCountRef.current,
+            multiplier: comboScore.multiplier,
+            isOverdrive: comboScore.isOverdrive,
+          });
         } else if (entity.type === 'CAR') {
-          comboCountRef.current = 0;
-          comboTimerRef.current = 0;
+          hadActiveCombo = comboCountRef.current >= 2;
+          resetComboState();
         }
 
         if (!multiplayerService) {
@@ -977,7 +1012,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         setScore(prev => prev + totalPoints);
         entity.triggerHit(player.x, player.y, player.angle, player.speed);
-        soundService.playHitSound(entity.type);
+        if (entity.points > 0 && comboCountRef.current > 1) {
+          soundService.playHitSound(entity.type, comboCountRef.current);
+        } else {
+          soundService.playHitSound(entity.type);
+        }
+        if (hadActiveCombo) {
+          soundService.playComboBreakSound();
+        }
         shakeTimerRef.current = entity.type === 'CAR' ? 0.22 : 0.1;
 
         if (multiplayerService) {
@@ -988,11 +1030,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           popupsRef.current.push({
             id: nextPopupIdRef.current++,
             text: popupText,
-            color: entity.points > 0 ? (comboCountRef.current >= 2 ? '#ffbe0b' : '#00e5ff') : '#ff2a85',
+            color: entity.points > 0 ? popupColor : '#ff2a85',
             x: entityScreenX,
             y: carFrontY - 20,
             life: 0.85,
           });
+          if (hadActiveCombo) {
+            popupsRef.current.push({
+              id: nextPopupIdRef.current++,
+              text: 'COMBO PERDIDO!',
+              color: '#ff2a85',
+              x: W * 0.5,
+              y: carFrontY - 46,
+              life: 1.0,
+            });
+          }
         }
 
         // Speed penalty & slight deflection on hit for other cars
@@ -1167,11 +1219,24 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const { scaleX, scaleY } = tileMap.drawMinimap(ctx, mapX, mapY, mapW, mapH);
 
-    // Entity dots on radar minimap
+    // Entity dots on radar minimap (color-coded & sized by target type)
     entityManager.entities.forEach(e => {
-      ctx.fillStyle = e.type === 'CAR' ? '#ff2a85' : '#ffbe0b';
+      if (!e.isAlive || e.isHit) return;
+      const ex = mapX + e.x * scaleX;
+      const ey = mapY + e.y * scaleY;
+      const style = getRadarEntityStyle(e.type, radarPulseRef.current);
+
+      if (style.ringColor && style.ringRadius) {
+        ctx.strokeStyle = style.ringColor;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(ex, ey, style.ringRadius, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = style.color;
       ctx.beginPath();
-      ctx.arc(mapX + e.x * scaleX, mapY + e.y * scaleY, 2, 0, Math.PI * 2);
+      ctx.arc(ex, ey, style.radius, 0, Math.PI * 2);
       ctx.fill();
     });
 
@@ -1225,6 +1290,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     if (rpmFillRef.current) {
       rpmFillRef.current.style.width = `${rpmPct}%`;
     }
+    if (comboBarFillRef.current) {
+      const comboPct = Math.max(0, Math.min(100, (comboTimerRef.current / COMBO_WINDOW_SEC) * 100));
+      comboBarFillRef.current.style.width = `${comboPct}%`;
+    }
   };
 
   useGameLoop(update, draw, isPaused);
@@ -1272,6 +1341,43 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           <div className={`countdown-digit ${countdownStep === 'GO' ? 'is-go' : ''}`}>
             {countdownStep === 'GO' ? 'GO!' : countdownStep}
           </div>
+        </div>
+      )}
+
+      {!showControls && comboState.hits >= 1 && !soloFinalResults && !mpFinalResults && (
+        <div
+          className={`combo-hud tier-${comboState.multiplier} ${comboState.isOverdrive ? 'is-overdrive' : ''}`}
+          data-testid="combo-hud"
+          aria-live="polite"
+        >
+          <div className="combo-hud-top">
+            <span className="combo-mult-label">
+              {comboState.isOverdrive ? 'x5 OVERDRIVE' : `COMBO x${comboState.multiplier}`}
+            </span>
+            <span className="combo-hits-badge">
+              {comboState.hits} {comboState.hits === 1 ? 'HIT' : 'HITS'}
+            </span>
+          </div>
+          <div className="combo-bar-track">
+            <div ref={comboBarFillRef} className="combo-bar-fill" />
+          </div>
+        </div>
+      )}
+
+      {!showControls && !soloFinalResults && !mpFinalResults && (
+        <div className="radar-legend" aria-label="Legenda do radar">
+          <span className="radar-legend-item">
+            <span className="radar-dot person" />+1
+          </span>
+          <span className="radar-legend-item">
+            <span className="radar-dot bike" />+2
+          </span>
+          <span className="radar-legend-item">
+            <span className="radar-dot moto" />+5
+          </span>
+          <span className="radar-legend-item">
+            <span className="radar-dot car" />-5
+          </span>
         </div>
       )}
 

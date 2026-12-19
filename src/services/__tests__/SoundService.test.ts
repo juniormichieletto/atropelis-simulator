@@ -129,4 +129,73 @@ describe('SoundService', () => {
     soundService.playNewRecordSound();
     expect(ctx.createOscillator).not.toHaveBeenCalled();
   });
+
+  it('scales hit chime pitch along the pentatonic scale, adds overdrive note on combo >= 11, and plays combo break sound', () => {
+    soundService.playHitSound('PERSON', 1);
+    const ctx = (soundService as unknown as { audioCtx: AudioContext }).audioCtx;
+    const capturedOscs: Array<{ frequency: { setValueAtTime: ReturnType<typeof vi.fn> } }> = [];
+    const origCreateOsc = vi.mocked(ctx.createOscillator).getMockImplementation();
+
+    vi.mocked(ctx.createOscillator).mockImplementation(() => {
+      const osc = origCreateOsc
+        ? origCreateOsc()
+        : ({
+            type: 'sine',
+            frequency: { value: 0, setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn(), setTargetAtTime: vi.fn() },
+            connect: vi.fn(),
+            disconnect: vi.fn(),
+            start: vi.fn(),
+            stop: vi.fn(),
+          } as unknown as OscillatorNode);
+      capturedOscs.push(osc as unknown as { frequency: { setValueAtTime: ReturnType<typeof vi.fn> } });
+      return osc;
+    });
+
+    const getLastStartFreq = () => {
+      const last = capturedOscs.at(-1)!;
+      const firstCall = last.frequency.setValueAtTime.mock.calls[0];
+      return firstCall ? (firstCall[0] as number) : 0;
+    };
+
+    // PERSON: combo 5 must pitch higher than combo 1
+    capturedOscs.length = 0;
+    soundService.playHitSound('PERSON', 1);
+    const personFreq1 = getLastStartFreq();
+    capturedOscs.length = 0;
+    soundService.playHitSound('PERSON', 5);
+    const personFreq5 = getLastStartFreq();
+    expect(personFreq5).toBeGreaterThan(personFreq1);
+
+    // BIKE: combo 5 must pitch higher than combo 1
+    capturedOscs.length = 0;
+    soundService.playHitSound('BIKE', 1);
+    const bikeFreq1 = getLastStartFreq();
+    capturedOscs.length = 0;
+    soundService.playHitSound('BIKE', 5);
+    const bikeFreq5 = getLastStartFreq();
+    expect(bikeFreq5).toBeGreaterThan(bikeFreq1);
+
+    // MOTORCYCLE: osc[0] is thud, osc[1..] are chime notes (2 at combo 1, 3 at combo 11 overdrive)
+    capturedOscs.length = 0;
+    soundService.playHitSound('MOTORCYCLE', 1);
+    const motoCount1 = capturedOscs.length;
+    const motoFreq1 = capturedOscs[1].frequency.setValueAtTime.mock.calls[0][0] as number;
+
+    capturedOscs.length = 0;
+    soundService.playHitSound('MOTORCYCLE', 11);
+    const motoCount11 = capturedOscs.length;
+    const motoFreq11 = capturedOscs[1].frequency.setValueAtTime.mock.calls[0][0] as number;
+    expect(motoCount11).toBe(motoCount1 + 1);
+    expect(motoFreq11).toBeGreaterThan(motoFreq1);
+
+    // Combo break sound creates 2 oscillators and is suppressed when muted
+    capturedOscs.length = 0;
+    soundService.playComboBreakSound();
+    expect(capturedOscs.length).toBe(2);
+
+    capturedOscs.length = 0;
+    soundService.setMuted(true);
+    soundService.playComboBreakSound();
+    expect(capturedOscs.length).toBe(0);
+  });
 });

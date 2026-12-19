@@ -72,6 +72,140 @@
   text-shadow: 0 0 8px rgba(255, 190, 11, 0.75);
 }
 
+/* Part 2: Visible Combo Multiplier HUD */
+.combo-hud {
+  position: absolute;
+  top: 38px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  pointer-events: none;
+  min-width: 190px;
+  padding: 8px 12px;
+  background: rgba(9, 5, 29, 0.9);
+  border: 2px solid #00e5ff;
+  border-radius: 6px;
+  box-shadow: 0 0 14px rgba(0, 229, 255, 0.45), 4px 4px 0px #050210;
+  font-family: 'Press Start 2P', monospace;
+}
+
+.combo-hud-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.combo-mult-label {
+  font-size: 10px;
+  color: #00e5ff;
+}
+
+.combo-hits-badge {
+  font-size: 7px;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.14);
+  padding: 2px 5px;
+  border-radius: 3px;
+}
+
+.combo-bar-track {
+  width: 100%;
+  height: 6px;
+  background: #1b1738;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  overflow: hidden;
+}
+
+.combo-bar-fill {
+  height: 100%;
+  width: 100%;
+  background: #00e5ff;
+  transition: width 0.05s linear;
+}
+
+.combo-hud.tier-2 {
+  border-color: #00f5d4;
+  box-shadow: 0 0 16px rgba(0, 245, 212, 0.55), 4px 4px 0px #050210;
+}
+.combo-hud.tier-2 .combo-mult-label { color: #00f5d4; }
+.combo-hud.tier-2 .combo-bar-fill { background: #00f5d4; }
+
+.combo-hud.tier-3 {
+  border-color: #ffbe0b;
+  box-shadow: 0 0 18px rgba(255, 190, 11, 0.6), 4px 4px 0px #050210;
+}
+.combo-hud.tier-3 .combo-mult-label { color: #ffbe0b; }
+.combo-hud.tier-3 .combo-bar-fill { background: #ffbe0b; }
+
+.combo-hud.tier-4 {
+  border-color: #ff7b00;
+  box-shadow: 0 0 20px rgba(255, 123, 0, 0.65), 4px 4px 0px #050210;
+}
+.combo-hud.tier-4 .combo-mult-label { color: #ff7b00; }
+.combo-hud.tier-4 .combo-bar-fill { background: #ff7b00; }
+
+.combo-hud.tier-5.is-overdrive {
+  border-color: #ff2a85;
+  box-shadow: 0 0 24px rgba(255, 42, 133, 0.85), 4px 4px 0px #050210;
+  animation: overdrivePulse 0.45s ease-in-out infinite alternate;
+}
+.combo-hud.tier-5.is-overdrive .combo-mult-label {
+  color: #ff2a85;
+  text-shadow: 0 0 10px rgba(255, 42, 133, 0.9);
+}
+.combo-hud.tier-5.is-overdrive .combo-bar-fill {
+  background: linear-gradient(90deg, #ffbe0b 0%, #ff2a85 100%);
+}
+
+@keyframes overdrivePulse {
+  from { transform: translateX(-50%) scale(1); }
+  to { transform: translateX(-50%) scale(1.06); }
+}
+
+/* Part 2: Compact Tactical Radar Legend */
+.radar-legend {
+  position: absolute;
+  top: 176px;
+  right: 20px;
+  width: 150px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 6px;
+  background: rgba(9, 5, 29, 0.85);
+  border: 2px solid #00e5ff;
+  border-radius: 3px;
+  font-family: 'Press Start 2P', monospace;
+  font-size: 6px;
+  color: #fff;
+  pointer-events: none;
+  z-index: 50;
+  box-sizing: border-box;
+}
+
+.radar-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.radar-dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+
+.radar-dot.person { background: #FF9F43; }
+.radar-dot.bike { background: #00e5ff; }
+.radar-dot.moto {
+  background: #c77dff;
+  box-shadow: 0 0 4px #c77dff;
+}
+.radar-dot.car { background: #ff2a55; }
+
 .speed {
   color: #ffbe0b;
   border-color: #ffbe0b;
@@ -1057,6 +1191,29 @@ tr.is-disconnected {
   }
   .best-score-label {
     font-size: 6px;
+  }
+  .combo-hud {
+    top: 32px;
+    min-width: 150px;
+    padding: 5px 8px;
+  }
+  .combo-mult-label {
+    font-size: 8px;
+  }
+  .combo-hits-badge {
+    font-size: 6px;
+  }
+  .radar-legend {
+    top: 112px;
+    right: 12px;
+    width: 95px;
+    padding: 2px 3px;
+    font-size: 5px;
+    border-width: 1px;
+  }
+  .radar-dot {
+    width: 4px;
+    height: 4px;
   }
   .solo-results-card {
     padding: 12px 16px;

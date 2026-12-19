@@ -1024,3 +1024,205 @@ describe('GameCanvas Solo Mode - Part 1 UX & Loop', () => {
     expect(screen.getByText('MOTORISTA DE DOMINGO')).toBeInTheDocument();
   });
 });
+
+describe('GameCanvas Part 2 - Combo HUD, Multipliers, Audio & Tactical Radar', () => {
+  let animationCallback: ((time: number) => void) | null = null;
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.useFakeTimers();
+    animationCallback = null;
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      animationCallback = cb;
+      return 1;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    soundService.setMuted(false);
+    localStorage.clear();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const stepFrames = (startTime: number, count: number, stepMs: number = 50) => {
+    let t = startTime;
+    act(() => {
+      if (!animationCallback) return;
+      animationCallback(t);
+      for (let i = 0; i < count; i++) {
+        t += stepMs;
+        animationCallback(t);
+      }
+    });
+    return t;
+  };
+
+  it('scales real multipliers x1 -> x2 -> x3 -> x4 -> x5 OVERDRIVE with visible HUD and pentatonic playHitSound calls', () => {
+    const playHitSpy = vi.spyOn(soundService, 'playHitSound');
+    let nextBatchIdx = 0;
+    const managerEntities: Entity[] = [];
+    vi.spyOn(EntityManager.prototype, 'spawnEntity').mockImplementation(function (this: EntityManager) {
+      if (nextBatchIdx === 0) {
+        nextBatchIdx = 1;
+        // 11 stationary PERSON targets spaced along the road ahead (+1 base each)
+        // Expected totals:
+        // hit 1 (x1): +1  -> 1
+        // hit 2 (x2): +2  -> 3
+        // hit 3 (x2): +2  -> 5
+        // hit 4 (x3): +3  -> 8
+        // hit 5 (x3): +3  -> 11
+        // hit 6 (x3): +3  -> 14
+        // hit 7 (x4): +4  -> 18
+        // hit 8 (x4): +4  -> 22
+        // hit 9 (x4): +4  -> 26
+        // hit 10 (x4): +4 -> 30
+        // hit 11 (x5 OVERDRIVE): +5 -> 35
+        for (let i = 0; i < 11; i++) {
+          const p = new Entity(520 + i * 28, 850, 'PERSON');
+          p.speed = 0;
+          p.angle = 0;
+          managerEntities.push(p);
+          this.entities.push(p);
+        }
+      }
+    });
+
+    render(<GameCanvas onGameOver={vi.fn()} skipControlsOverlay />);
+    expect(screen.queryByTestId('combo-hud')).not.toBeInTheDocument();
+
+    // Advance past 1.8s countdown and sweep through all 11 pedestrians
+    let t = stepFrames(1000, 20, 100);
+    t = stepFrames(t, 44, 50);
+
+    // Verify combo HUD reached x5 OVERDRIVE and exact multiplied score
+    const comboHud = screen.getByTestId('combo-hud');
+    expect(comboHud).toHaveClass('is-overdrive');
+    expect(comboHud).toHaveTextContent('x5 OVERDRIVE');
+    expect(comboHud).toHaveTextContent('11 HITS');
+    expect(screen.getByText('SCORE: 35')).toBeInTheDocument();
+
+    // Verify 1st hit uses single arg (compat) and subsequent hits pass combo count
+    expect(playHitSpy).toHaveBeenCalledWith('PERSON');
+    expect(playHitSpy).toHaveBeenCalledWith('PERSON', 2);
+    expect(playHitSpy).toHaveBeenCalledWith('PERSON', 4);
+    expect(playHitSpy).toHaveBeenCalledWith('PERSON', 7);
+    expect(playHitSpy).toHaveBeenCalledWith('PERSON', 11);
+
+    // After 3.0s with no new hits, combo decays and HUD hides
+    stepFrames(t, 34, 100);
+    expect(screen.queryByTestId('combo-hud')).not.toBeInTheDocument();
+  });
+
+  it('plays combo break sound on CAR hit only when combo >= 2, resets HUD, and applies -5 penalty', () => {
+    const breakSpy = vi.spyOn(soundService, 'playComboBreakSound');
+
+    // Scenario A: Hit a CAR with NO active combo -> NO combo break sound
+    let phaseA = false;
+    vi.spyOn(EntityManager.prototype, 'spawnEntity').mockImplementation(function (this: EntityManager) {
+      if (!phaseA) {
+        phaseA = true;
+        const car = new Entity(530, 850, 'CAR');
+        car.speed = 0;
+        car.angle = 0;
+        this.entities.push(car);
+      }
+    });
+
+    const { unmount } = render(<GameCanvas onGameOver={vi.fn()} skipControlsOverlay />);
+    let t = stepFrames(1000, 20, 100);
+    stepFrames(t, 14, 50);
+
+    expect(screen.getByText('SCORE: -5')).toBeInTheDocument();
+    expect(breakSpy).not.toHaveBeenCalled();
+    unmount();
+
+    // Scenario B: Build combo >= 2 (PERSON + BIKE -> 1 + 4 = 5), then hit CAR -> -5 -> 0 and plays combo break
+    let phaseB = false;
+    vi.spyOn(EntityManager.prototype, 'spawnEntity').mockImplementation(function (this: EntityManager) {
+      if (!phaseB) {
+        phaseB = true;
+        const p = new Entity(520, 850, 'PERSON');
+        p.speed = 0;
+        p.angle = 0;
+        const b = new Entity(550, 850, 'BIKE');
+        b.speed = 0;
+        b.angle = 0;
+        const car = new Entity(605, 850, 'CAR');
+        car.speed = 0;
+        car.angle = 0;
+        this.entities.push(p, b, car);
+      }
+    });
+
+    render(<GameCanvas onGameOver={vi.fn()} skipControlsOverlay />);
+    t = stepFrames(5000, 20, 100);
+    stepFrames(t, 24, 50);
+
+    expect(breakSpy).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('combo-hud')).not.toBeInTheDocument();
+    expect(screen.getByText('SCORE: 0')).toBeInTheDocument();
+  });
+
+  it('draws color-coded tactical radar blips (including pulsing motorcycle ring) and renders the radar legend', () => {
+    const fillStylesSeen = new Set<string>();
+    const strokeStylesSeen = new Set<string>();
+    const getContextMock = vi.mocked(HTMLCanvasElement.prototype.getContext);
+    const origImpl = getContextMock.getMockImplementation()!;
+    const wrappedCtxs = new WeakSet<CanvasRenderingContext2D>();
+    getContextMock.mockImplementation(function (this: HTMLCanvasElement, type: string, ...args: unknown[]) {
+      const ctx = origImpl.call(this, type as '2d', ...(args as []));
+      if (ctx && type === '2d' && !wrappedCtxs.has(ctx as CanvasRenderingContext2D)) {
+        const ctx2d = ctx as CanvasRenderingContext2D;
+        wrappedCtxs.add(ctx2d);
+        const origFill = ctx2d.fill.bind(ctx2d);
+        const origStroke = ctx2d.stroke.bind(ctx2d);
+        ctx2d.fill = () => {
+          fillStylesSeen.add(String(ctx2d.fillStyle).toLowerCase());
+          return origFill();
+        };
+        ctx2d.stroke = () => {
+          strokeStylesSeen.add(String(ctx2d.strokeStyle).toLowerCase());
+          return origStroke();
+        };
+      }
+      return ctx;
+    });
+
+    try {
+      let seeded = false;
+      vi.spyOn(EntityManager.prototype, 'spawnEntity').mockImplementation(function (this: EntityManager) {
+        if (!seeded) {
+          seeded = true;
+          (['PERSON', 'BIKE', 'MOTORCYCLE', 'CAR'] as const).forEach((type, idx) => {
+            const e = new Entity(1200 + idx * 120, 1200, type);
+            e.speed = 0;
+            e.angle = 0;
+            this.entities.push(e);
+          });
+        }
+      });
+
+      render(<GameCanvas onGameOver={vi.fn()} skipControlsOverlay />);
+
+      // Legend displays all 4 target markers
+      const legend = screen.getByLabelText('Legenda do radar');
+      expect(legend).toHaveTextContent('+1');
+      expect(legend).toHaveTextContent('+2');
+      expect(legend).toHaveTextContent('+5');
+      expect(legend).toHaveTextContent('-5');
+
+      // Advance past 1.8s countdown so entityManager spawns and renders radar minimap dots
+      stepFrames(1000, 20, 100);
+
+      expect(fillStylesSeen.has('#ff9f43')).toBe(true);
+      expect(fillStylesSeen.has('#00e5ff')).toBe(true);
+      expect(fillStylesSeen.has('#c77dff')).toBe(true);
+      expect(fillStylesSeen.has('#ff2a55')).toBe(true);
+      expect(Array.from(strokeStylesSeen).some((s) => s.includes('199') && s.includes('125'))).toBe(true);
+    } finally {
+      getContextMock.mockImplementation(origImpl);
+    }
+  });
+});

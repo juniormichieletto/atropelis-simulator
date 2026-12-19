@@ -1,4 +1,5 @@
 import { getStoragePrefix } from '../config/appEnv';
+import { getComboPitchFactor } from '../components/Game/ComboSystem';
 
 class SoundService {
   private audioCtx: AudioContext | null = null;
@@ -184,12 +185,44 @@ class SoundService {
     });
   }
 
-  playHitSound(type: 'PERSON' | 'BIKE' | 'MOTORCYCLE' | 'CAR' | 'WALL') {
+  playComboBreakSound() {
+    if (this.muted) return;
+    this.init();
+    if (!this.audioCtx) return;
+    const now = this.audioCtx.currentTime;
+
+    const filter = this.audioCtx.createBiquadFilter();
+    const gain = this.audioCtx.createGain();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(900, now);
+    filter.frequency.exponentialRampToValueAtTime(180, now + 0.26);
+
+    gain.gain.setValueAtTime(0.15, now);
+    gain.gain.exponentialRampToValueAtTime(0.005, now + 0.26);
+
+    filter.connect(gain);
+    gain.connect(this.audioCtx.destination);
+
+    (['sawtooth', 'triangle'] as OscillatorType[]).forEach((type) => {
+      if (!this.audioCtx) return;
+      const osc = this.audioCtx.createOscillator();
+      osc.type = type;
+      osc.frequency.setValueAtTime(340, now);
+      osc.frequency.exponentialRampToValueAtTime(110, now + 0.26);
+      osc.connect(filter);
+      osc.start(now);
+      osc.stop(now + 0.26);
+    });
+  }
+
+  playHitSound(type: 'PERSON' | 'BIKE' | 'MOTORCYCLE' | 'CAR' | 'WALL', comboCount: number = 1) {
     if (this.muted) return;
     this.init();
     if (!this.audioCtx) return;
 
     const now = this.audioCtx.currentTime;
+    const pitch = getComboPitchFactor(comboCount);
+    const clampFreq = (f: number) => Math.min(3200, f * pitch);
 
     switch (type) {
       case 'PERSON': {
@@ -202,8 +235,8 @@ class SoundService {
         osc.type = 'sine';
         osc.connect(gain);
         gain.connect(this.audioCtx.destination);
-        osc.frequency.setValueAtTime(587.33, now); // D5
-        osc.frequency.setValueAtTime(880, now + 0.045); // A5
+        osc.frequency.setValueAtTime(clampFreq(587.33), now); // D5
+        osc.frequency.setValueAtTime(clampFreq(880), now + 0.045); // A5
         gain.gain.setValueAtTime(0.15, now);
         gain.gain.exponentialRampToValueAtTime(0.005, now + 0.18);
         osc.start(now);
@@ -220,7 +253,7 @@ class SoundService {
         osc.type = 'sine';
         osc.connect(gain);
         gain.connect(this.audioCtx.destination);
-        osc.frequency.setValueAtTime(1046.5, now); // C6 bell/rim ping
+        osc.frequency.setValueAtTime(clampFreq(1046.5), now); // C6 bell/rim ping
         gain.gain.setValueAtTime(0.16, now);
         gain.gain.exponentialRampToValueAtTime(0.005, now + 0.22);
         osc.start(now);
@@ -233,7 +266,12 @@ class SoundService {
         this.playNoiseBurst(now + 0.01, 0.14, 2800, 0.24, 'highpass');
         this.playImpactThud(now, 210, 48, 0.24, 0.36);
 
-        [880, 1318.51].forEach((freq, idx) => {
+        const motoNotes =
+          comboCount >= 11
+            ? [clampFreq(880), clampFreq(1318.51), clampFreq(1760)]
+            : [clampFreq(880), clampFreq(1318.51)];
+
+        motoNotes.forEach((freq, idx) => {
           if (!this.audioCtx) return;
           const osc = this.audioCtx.createOscillator();
           const gain = this.audioCtx.createGain();
