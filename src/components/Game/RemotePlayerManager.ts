@@ -19,6 +19,7 @@ export interface RemotePlayer {
   lastUpdate: number;
   entity: Entity;
   isDisconnected: boolean;
+  invulnerableTimer: number;
 }
 
 export class RemotePlayerManager {
@@ -82,23 +83,32 @@ export class RemotePlayerManager {
         lastUpdate: Date.now(),
         entity,
         isDisconnected: false,
+        invulnerableTimer: 0,
       };
       this.players.set(data.id, p);
     } else {
       // Player is active / reconnected!
+      const wasDisconnected = p.isDisconnected;
       p.isDisconnected = false;
       p.targetX = data.x;
       p.targetY = data.y;
       p.targetAngle = data.angle;
       p.speed = data.speed;
       p.steerVisual = data.steerVisual;
-      p.score = Math.max(p.score, data.score);
+      p.score = wasDisconnected && data.score === 0 ? p.score : data.score;
       p.lastUpdate = Date.now();
       p.name = data.name || p.name;
       if (data.color && data.color.toLowerCase() !== p.color.toLowerCase()) {
         p.color = data.color;
         p.entity.palette = this.resolvePalette(data.color);
       }
+    }
+  }
+
+  markInvulnerable(id: string, durationSec: number = 2.0) {
+    const p = this.players.get(id);
+    if (p) {
+      p.invulnerableTimer = Math.max(p.invulnerableTimer, durationSec);
     }
   }
 
@@ -119,6 +129,10 @@ export class RemotePlayerManager {
   update(dt: number) {
     const now = Date.now();
     for (const p of this.players.values()) {
+      if (p.invulnerableTimer > 0) {
+        p.invulnerableTimer = Math.max(0, p.invulnerableTimer - dt);
+      }
+
       // If inactive for > 5 seconds, freeze car and mark disconnected (keep score frozen permanently!)
       if (now - p.lastUpdate > 5000) {
         p.isDisconnected = true;
@@ -157,7 +171,8 @@ export class RemotePlayerManager {
     camHeight: number,
     horizonY: number,
     focalLength: number,
-    canvasWidth: number
+    canvasWidth: number,
+    leaderId?: string | null
   ): Drawable3D[] {
     const drawables: Drawable3D[] = [];
     const cosA = Math.cos(camAngle);
@@ -179,14 +194,22 @@ export class RemotePlayerManager {
       const rayAngle = Math.atan2(tx, tz);
       const relAngle = p.angle - (camAngle + rayAngle * 0.55);
       const depth = Math.hypot(dx, dy);
+      const isLeader = Boolean(leaderId && p.id === leaderId && !p.isDisconnected);
 
       drawables.push({
         depth,
         draw: (ctx: CanvasRenderingContext2D) => {
-          // 1. Draw 3D Car sprite
-          p.entity.draw3D(ctx, screenX, screenY, s, relAngle);
+          // 1. Draw 3D Car sprite (blink while invulnerable)
+          if (p.invulnerableTimer > 0) {
+            ctx.save();
+            ctx.globalAlpha = Math.floor(p.invulnerableTimer * 12) % 2 === 0 ? 0.45 : 1;
+            p.entity.draw3D(ctx, screenX, screenY, s, relAngle);
+            ctx.restore();
+          } else {
+            p.entity.draw3D(ctx, screenX, screenY, s, relAngle);
+          }
 
-          // 2. Draw Floating Name Tag & Crown above car
+          // 2. Draw Floating Name Tag & Leader Crown above car
           ctx.save();
           const tagY = screenY - 6.8 * s * ENTITY_SCALE;
           const fontSize = Math.max(9, Math.min(13, s * 0.9));
@@ -198,9 +221,14 @@ export class RemotePlayerManager {
           const textW = ctx.measureText ? ctx.measureText(tagText).width : tagText.length * 8;
           ctx.fillStyle = p.isDisconnected ? 'rgba(30, 30, 40, 0.85)' : 'rgba(9, 5, 29, 0.75)';
           ctx.fillRect(screenX - textW * 0.5 - 6, tagY - fontSize - 3, textW + 12, fontSize + 6);
-          ctx.strokeStyle = p.isDisconnected ? '#777777' : p.color;
-          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = p.isDisconnected ? '#777777' : isLeader ? '#ffbe0b' : p.color;
+          ctx.lineWidth = isLeader ? 2 : 1.5;
           ctx.strokeRect(screenX - textW * 0.5 - 6, tagY - fontSize - 3, textW + 12, fontSize + 6);
+
+          if (isLeader) {
+            ctx.fillStyle = '#ffbe0b';
+            ctx.fillText('👑', screenX, tagY - fontSize - 7);
+          }
 
           // Name text with glow
           ctx.fillStyle = p.isDisconnected ? '#999999' : '#ffffff';
@@ -219,7 +247,7 @@ export class RemotePlayerManager {
     collisionRadius: number = 24
   ): RemotePlayer | null {
     for (const p of this.players.values()) {
-      if (p.isDisconnected) continue;
+      if (p.isDisconnected || p.invulnerableTimer > 0) continue;
       const dist = Math.hypot(p.x - px, p.y - py);
       if (dist < collisionRadius) {
         return p;
@@ -233,11 +261,21 @@ export class RemotePlayerManager {
     mapX: number,
     mapY: number,
     scaleX: number,
-    scaleY: number
+    scaleY: number,
+    leaderId?: string | null
   ) {
     for (const p of this.players.values()) {
       const mx = mapX + p.x * scaleX;
       const my = mapY + p.y * scaleY;
+      const isLeader = Boolean(leaderId && p.id === leaderId && !p.isDisconnected);
+
+      if (isLeader) {
+        ctx.strokeStyle = '#ffbe0b';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(mx, my, 6.5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
 
       ctx.fillStyle = p.isDisconnected ? '#666666' : p.color;
       ctx.beginPath();

@@ -1226,3 +1226,278 @@ describe('GameCanvas Part 2 - Combo HUD, Multipliers, Audio & Tactical Radar', (
     }
   });
 });
+
+describe('GameCanvas Part 3 - Competitive MP Balance, Takedowns, Guest Sync & Rush Waves', () => {
+  let animationCallback: ((time: number) => void) | null = null;
+  let mockMpService: Partial<MultiplayerService>;
+  let registeredCallbacks: MultiplayerEventCallback | null = null;
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.useFakeTimers();
+    animationCallback = null;
+    registeredCallbacks = null;
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      animationCallback = cb;
+      return 1;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+
+    mockMpService = {
+      roomId: 'COMP33',
+      myId: 'local-id',
+      myName: 'LOCAL_ACE',
+      myColor: '#ff2a85',
+      isHost: true,
+      getConnectedPeers: vi.fn(() => []),
+      setCallbacks: vi.fn((cbs) => {
+        registeredCallbacks = cbs;
+      }),
+      sendPlayerUpdate: vi.fn(),
+      sendNpcUpdate: vi.fn(),
+      sendHit: vi.fn(),
+      sendNpcHit: vi.fn(),
+      startGame: vi.fn(),
+      leave: vi.fn(),
+      getPing: vi.fn().mockResolvedValue(35),
+      getMyColor: vi.fn(() => '#ff2a85'),
+      getMySpawnIndex: vi.fn(() => 0),
+      getSpawnSeed: vi.fn(() => 12345),
+    };
+  });
+
+  afterEach(() => {
+    soundService.setMuted(false);
+    localStorage.clear();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const stepFrames = (startTime: number, count: number, stepMs: number = 100) => {
+    let t = startTime;
+    act(() => {
+      if (!animationCallback) return;
+      animationCallback(t);
+      for (let i = 0; i < count; i++) {
+        t += stepMs;
+        animationCallback(t);
+      }
+    });
+    return t;
+  };
+
+  it('blocks head-on equal-speed farming and enforces 3s pair cooldown after a valid takedown', () => {
+    vi.spyOn(EntityManager.prototype, 'initMultiplayer').mockImplementation(() => {});
+
+    const { unmount } = render(
+      <GameCanvas
+        multiplayerService={mockMpService as MultiplayerService}
+        onGameOver={vi.fn()}
+      />
+    );
+
+    // Step past 1.8s countdown + 2.5s grace period
+    const t = stepFrames(1000, 46, 100);
+    const calls = (mockMpService.sendPlayerUpdate as ReturnType<typeof vi.fn>).mock.calls;
+    const prevSent = calls.at(-2)?.[0] as { x: number; y: number; angle: number; speed: number };
+    const lastSent = calls.at(-1)?.[0] as { x: number; y: number; angle: number; speed: number };
+    const stepDx = lastSent.x - prevSent.x;
+    const stepDy = lastSent.y - prevSent.y;
+
+    // Equal-speed head-on rival directly ahead -> NO takedown awarded
+    act(() => {
+      registeredCallbacks?.onRemotePlayerUpdate?.({
+        id: 'peer_headon',
+        name: 'Mirror',
+        color: '#00e5ff',
+        x: lastSent.x + stepDx,
+        y: lastSent.y + stepDy,
+        angle: lastSent.angle + Math.PI,
+        speed: lastSent.speed,
+        steerVisual: 0,
+        isBraking: false,
+        score: 0,
+        timestamp: Date.now(),
+      });
+    });
+
+    stepFrames(t, 2, 100);
+    expect(mockMpService.sendHit).not.toHaveBeenCalled();
+    expect(screen.getByText('0 PTS')).toBeInTheDocument();
+
+    // Fresh match mount to test valid rear-end takedown and pair cooldown cleanly
+    unmount();
+    (mockMpService.sendPlayerUpdate as ReturnType<typeof vi.fn>).mockClear();
+    render(
+      <GameCanvas
+        multiplayerService={mockMpService as MultiplayerService}
+        onGameOver={vi.fn()}
+      />
+    );
+
+    let t2 = stepFrames(5000, 46, 100);
+    const callsAfter = (mockMpService.sendPlayerUpdate as ReturnType<typeof vi.fn>).mock.calls;
+    const prevAfter = callsAfter.at(-2)?.[0] as {
+      x: number;
+      y: number;
+    };
+    const lastAfter = callsAfter.at(-1)?.[0] as {
+      x: number;
+      y: number;
+      angle: number;
+    };
+    act(() => {
+      registeredCallbacks?.onRemotePlayerUpdate?.({
+        id: 'peer_rear',
+        name: 'Slowpoke',
+        color: '#00f5d4',
+        x: lastAfter.x + (lastAfter.x - prevAfter.x),
+        y: lastAfter.y + (lastAfter.y - prevAfter.y),
+        angle: lastAfter.angle,
+        speed: 40,
+        steerVisual: 0,
+        isBraking: false,
+        score: 0,
+        timestamp: Date.now(),
+      });
+    });
+
+    t2 = stepFrames(t2, 2, 100);
+    expect(mockMpService.sendHit).toHaveBeenCalledTimes(1);
+    expect(mockMpService.sendHit).toHaveBeenLastCalledWith('peer_rear');
+    expect(screen.getByText('20 PTS')).toBeInTheDocument();
+
+    // Re-colliding within pair cooldown must NOT award another +20
+    stepFrames(t2, 2, 100);
+    expect(mockMpService.sendHit).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('20 PTS')).toBeInTheDocument();
+  });
+
+  it('awards +30 BOUNTY when taking down the #1 leader, shows crown on live leaderboard, and drops rival score on -5', () => {
+    vi.spyOn(EntityManager.prototype, 'initMultiplayer').mockImplementation(() => {});
+
+    render(
+      <GameCanvas
+        multiplayerService={mockMpService as MultiplayerService}
+        onGameOver={vi.fn()}
+      />
+    );
+
+    let t = stepFrames(1000, 46, 100);
+    const calls = (mockMpService.sendPlayerUpdate as ReturnType<typeof vi.fn>).mock.calls;
+    const prevSent = calls.at(-2)?.[0] as { x: number; y: number };
+    const lastSent = calls.at(-1)?.[0] as { x: number; y: number; angle: number };
+
+    // Rival leads with 25 PTS -> crown appears
+    act(() => {
+      registeredCallbacks?.onRemotePlayerUpdate?.({
+        id: 'peer_king',
+        name: 'LeaderAce',
+        color: '#ffbe0b',
+        x: lastSent.x + 500,
+        y: lastSent.y,
+        angle: lastSent.angle,
+        speed: 40,
+        steerVisual: 0,
+        isBraking: false,
+        score: 25,
+        timestamp: Date.now(),
+      });
+    });
+    expect(screen.getByText(/👑 LeaderAce/i)).toBeInTheDocument();
+    expect(screen.getByText('25')).toBeInTheDocument();
+
+    // Rival drops to 20 PTS after hitting a traffic car (-5 bug fixed!)
+    act(() => {
+      registeredCallbacks?.onRemotePlayerUpdate?.({
+        id: 'peer_king',
+        name: 'LeaderAce',
+        color: '#ffbe0b',
+        x: lastSent.x + (lastSent.x - prevSent.x),
+        y: lastSent.y + (lastSent.y - prevSent.y),
+        angle: lastSent.angle,
+        speed: 40,
+        steerVisual: 0,
+        isBraking: false,
+        score: 20,
+        timestamp: Date.now(),
+      });
+    });
+    expect(screen.getByText('20')).toBeInTheDocument();
+
+    // Rear-end takedown on leader grants +30 BOUNTY!
+    t = stepFrames(t, 2, 100);
+    expect(mockMpService.sendHit).toHaveBeenCalledWith('peer_king');
+    expect(screen.getByText('30 PTS')).toBeInTheDocument();
+    expect(t).toBeGreaterThan(1000);
+  });
+
+  it('interpolates guest-mirrored NPCs smoothly instead of snapping instantly', () => {
+    mockMpService.isHost = false;
+    const managerSpy = vi.spyOn(Entity.prototype, 'setNetworkTarget');
+
+    render(
+      <GameCanvas
+        multiplayerService={mockMpService as MultiplayerService}
+        onGameOver={vi.fn()}
+      />
+    );
+
+    act(() => {
+      registeredCallbacks?.onNpcUpdate?.([
+        { id: 77, type: 'CAR', x: 500, y: 850, z: 0, angle: 0, speed: 100, isHit: false, color: '#e74c3c' },
+      ]);
+    });
+
+    // Advance past 1.8s countdown, send target update to x=600, then step one 20ms frame
+    const tAfterCountdown = stepFrames(1000, 19, 100);
+    act(() => {
+      registeredCallbacks?.onNpcUpdate?.([
+        { id: 77, type: 'CAR', x: 600, y: 850, z: 0, angle: 0, speed: 100, isHit: false, color: '#e74c3c' },
+      ]);
+    });
+    expect(managerSpy).toHaveBeenCalledWith(600, 850, 0, 0, 100, false);
+
+    stepFrames(tAfterCountdown, 1, 20);
+    const syncedCar = managerSpy.mock.instances[0] as Entity;
+    expect(syncedCar.x).toBeGreaterThan(500);
+    expect(syncedCar.x).toBeLessThan(600);
+  });
+
+  it('triggers Host Rush Waves at 30s and 15s remaining and never at 0s', () => {
+    const waveSpy = vi.spyOn(EntityManager.prototype, 'spawnRushWave').mockReturnValue(12);
+
+    render(
+      <GameCanvas
+        multiplayerService={mockMpService as MultiplayerService}
+        onGameOver={vi.fn()}
+      />
+    );
+
+    // 29s elapsed -> 31s left: no wave yet
+    act(() => {
+      vi.advanceTimersByTime(29000);
+    });
+    expect(waveSpy).not.toHaveBeenCalled();
+
+    // 30s elapsed -> 30s left: wave30 triggers
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(waveSpy).toHaveBeenCalledTimes(1);
+    expect(waveSpy).toHaveBeenLastCalledWith(12, expect.anything(), expect.any(Array));
+
+    // 45s elapsed -> 15s left: wave15 triggers
+    act(() => {
+      vi.advanceTimersByTime(15000);
+    });
+    expect(waveSpy).toHaveBeenCalledTimes(2);
+    expect(waveSpy).toHaveBeenLastCalledWith(14, expect.anything(), expect.any(Array));
+
+    // 61s elapsed -> 0s left: no extra wave triggered at game end
+    act(() => {
+      vi.advanceTimersByTime(16000);
+    });
+    expect(waveSpy).toHaveBeenCalledTimes(2);
+  });
+});

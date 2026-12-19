@@ -65,6 +65,13 @@ export class Entity {
   hitTimer: number = 0;
   readonly maxHitDuration: number = 0.95;
 
+  // Network mirroring / interpolation state (used by multiplayer guests)
+  isNetworkMirrored: boolean = false;
+  netTargetX: number = 0;
+  netTargetY: number = 0;
+  netTargetZ: number = 0;
+  netTargetAngle: number = 0;
+
   constructor(x: number, y: number, type: EntityType) {
     this.x = x;
     this.y = y;
@@ -128,6 +135,18 @@ export class Entity {
     }
   }
 
+  setNetworkTarget(x: number, y: number, z: number, angle: number, speed: number, isHit: boolean) {
+    this.isNetworkMirrored = true;
+    this.netTargetX = x;
+    this.netTargetY = y;
+    this.netTargetZ = z;
+    this.netTargetAngle = angle;
+    this.speed = speed;
+    if (!this.isHit) {
+      this.isHit = isHit;
+    }
+  }
+
   /**
    * Launches the entity into a 3D flying ragdoll / accident trajectory ahead of the car before removal.
    */
@@ -186,6 +205,19 @@ export class Entity {
       if (this.hitTimer >= this.maxHitDuration) {
         this.isAlive = false;
       }
+      return;
+    }
+
+    if (this.isNetworkMirrored) {
+      const lerp = Math.min(1, dt * 14);
+      this.x += (this.netTargetX - this.x) * lerp;
+      this.y += (this.netTargetY - this.y) * lerp;
+      this.z += (this.netTargetZ - this.z) * lerp;
+      let angleDiff = this.netTargetAngle - this.angle;
+      while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+      while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+      this.angle += angleDiff * lerp;
+      this.walkPhase += dt * 10;
       return;
     }
 
@@ -1187,6 +1219,7 @@ export class EntityManager {
   maxEntities: number = 65;
   spawnRange: number = 950; // Relative to player
   allowRespawn: boolean = true; // Disabled in multiplayer: obstacles only decrease on hits
+  private nextMpEntityId: number = 1;
 
   /**
    * Initializes a finite population of obstacles scattered across the map for multiplayer mode.
@@ -1221,6 +1254,50 @@ export class EntityManager {
       this.entities.push(entity);
       created++;
     }
+    this.nextMpEntityId = created + 1;
+  }
+
+  /**
+   * Spawns a targeted rush wave of entities during multiplayer matches without enabling auto-respawn.
+   */
+  spawnRushWave(
+    count: number,
+    tileMap?: EntityTileMapBounds,
+    avoidPoints: Array<{ x: number; y: number }> = [],
+    minDistFromPlayers: number = 280
+  ): number {
+    const mapW = tileMap ? tileMap.cols * tileMap.tileSize : 3000;
+    const mapH = tileMap ? tileMap.rows * tileMap.tileSize : 2500;
+    const types: EntityType[] = ['PERSON', 'BIKE', 'BIKE', 'MOTORCYCLE', 'MOTORCYCLE', 'CAR'];
+
+    let created = 0;
+    let attempts = 0;
+    const maxAttempts = Math.max(1, count) * 30;
+
+    while (created < count && attempts < maxAttempts) {
+      attempts++;
+      const x = 360 + Math.random() * Math.max(100, mapW - 720);
+      const y = 360 + Math.random() * Math.max(100, mapH - 720);
+
+      if (tileMap && isBlockedForEntity(tileMap, x, y)) {
+        continue;
+      }
+
+      const tooClose = avoidPoints.some(
+        (pt) => Math.hypot(x - pt.x, y - pt.y) < minDistFromPlayers
+      );
+      if (tooClose) {
+        continue;
+      }
+
+      const type = types[created % types.length];
+      const entity = new Entity(x, y, type);
+      entity.id = this.nextMpEntityId++;
+      this.entities.push(entity);
+      created++;
+    }
+
+    return created;
   }
 
   update(

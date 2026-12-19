@@ -23,6 +23,12 @@ import {
   getRadarEntityStyle,
   type ComboMultiplier,
 } from './ComboSystem';
+import {
+  TAKEDOWN_PAIR_COOLDOWN_SEC,
+  TAKEDOWN_VICTIM_INVULN_SEC,
+  evaluateTakedown,
+  getLeaderPlayerId,
+} from './MultiplayerTakedown';
 
 const COUNTDOWN_STEP_SEC = 0.6;
 const COUNTDOWN_TOTAL_SEC = COUNTDOWN_STEP_SEC * 3;
@@ -164,6 +170,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const lastNetworkSendRef = useRef(0);
   const lastNpcSendRef = useRef(0);
   const playerHitCooldownRef = useRef(multiplayerService ? 2.5 : 0);
+  const peerHitCooldownsRef = useRef<Map<string, number>>(new Map());
+  const localInvulnTimerRef = useRef(0);
+  const rushWavesTriggeredRef = useRef({ wave30: false, wave15: false });
+  const lowPopWaveCooldownRef = useRef(0);
+  const timeLeftRef = useRef(60);
   const comboCountRef = useRef(0);
   const comboTimerRef = useRef(0);
 
@@ -409,14 +420,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               local = new Entity(n.x, n.y, n.type);
               local.id = n.id;
               local.setCarColor(n.color);
+              local.x = n.x;
+              local.y = n.y;
+              local.z = n.z;
+              local.angle = n.angle;
               em.entities.push(local);
             }
-            local.x = n.x;
-            local.y = n.y;
-            local.z = n.z;
-            local.angle = n.angle;
-            local.speed = n.speed;
-            local.isHit = n.isHit;
+            local.setNetworkTarget(n.x, n.y, n.z, n.angle, n.speed, n.isHit);
           });
 
           // In multiplayer, clean up entities that the host already despawned/destroyed
@@ -427,8 +437,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const isTargetMe = targetId ? targetId === multiplayerService.myId : hitterId !== multiplayerService.myId;
         if (isTargetMe && hitterId !== multiplayerService.myId && !mpFinalResultsRef.current) {
           soundService.playHitSound('CAR');
-          shakeTimerRef.current = 0.2;
+          shakeTimerRef.current = 0.22;
           playerRef.current.speed *= 0.65;
+          localInvulnTimerRef.current = TAKEDOWN_VICTIM_INVULN_SEC;
+          const canvas = canvasRef.current;
+          const W = canvas ? canvas.width : window.innerWidth;
+          const H = canvas ? canvas.height : window.innerHeight;
+          popupsRef.current.push({
+            id: nextPopupIdRef.current++,
+            text: 'ATINGIDO!',
+            color: '#ff2a85',
+            x: W * 0.5,
+            y: H - 140,
+            life: 1.0,
+          });
         }
       },
       onNpcHit: (npcId, hitterId, hitParams) => {
@@ -451,12 +473,68 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [multiplayerService]);
 
+  const getAllMpPlayerCoords = () => {
+    const coords = [{ x: playerRef.current.x, y: playerRef.current.y }];
+    for (const p of remotePlayerManagerRef.current.players.values()) {
+      if (!p.isDisconnected) {
+        coords.push({ x: p.x, y: p.y });
+      }
+    }
+    return coords;
+  };
+
+  const getCurrentMpLeaderId = (): string | null => {
+    if (!multiplayerService) return null;
+    const racers = [
+      { id: multiplayerService.myId, score: scoreRef.current, isDisconnected: false },
+      ...Array.from(remotePlayerManagerRef.current.players.values()).map((p) => ({
+        id: p.id,
+        score: p.score,
+        isDisconnected: p.isDisconnected,
+      })),
+    ];
+    return getLeaderPlayerId(racers);
+  };
+
   useEffect(() => {
+    timeLeftRef.current = timeLeft;
+
     if (timeLeft <= 0) {
       if (multiplayerService) {
         finalizeMultiplayerRace();
       } else {
         finalizeSoloRace();
+      }
+      return;
+    }
+
+    if (multiplayerService?.isHost && !mpFinalResultsRef.current) {
+      const canvas = canvasRef.current;
+      const W = canvas ? canvas.width : window.innerWidth;
+      const H = canvas ? canvas.height : window.innerHeight;
+      if (timeLeft <= 30 && !rushWavesTriggeredRef.current.wave30) {
+        rushWavesTriggeredRef.current.wave30 = true;
+        entityManagerRef.current.spawnRushWave(12, tileMapRef.current, getAllMpPlayerCoords());
+        popupsRef.current.push({
+          id: nextPopupIdRef.current++,
+          text: '⚡ ONDA DE RUSH!',
+          color: '#00e5ff',
+          x: W * 0.5,
+          y: Math.floor(H * 0.32),
+          life: 1.5,
+        });
+      }
+      if (timeLeft <= 15 && !rushWavesTriggeredRef.current.wave15) {
+        rushWavesTriggeredRef.current.wave15 = true;
+        entityManagerRef.current.spawnRushWave(14, tileMapRef.current, getAllMpPlayerCoords());
+        popupsRef.current.push({
+          id: nextPopupIdRef.current++,
+          text: '🔥 ONDA FINAL!',
+          color: '#ffbe0b',
+          x: W * 0.5,
+          y: Math.floor(H * 0.32),
+          life: 1.5,
+        });
       }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1062,27 +1140,66 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (playerHitCooldownRef.current > 0) {
         playerHitCooldownRef.current -= dt;
       }
+      if (localInvulnTimerRef.current > 0) {
+        localInvulnTimerRef.current = Math.max(0, localInvulnTimerRef.current - dt);
+      }
+      if (lowPopWaveCooldownRef.current > 0) {
+        lowPopWaveCooldownRef.current = Math.max(0, lowPopWaveCooldownRef.current - dt);
+      }
+      for (const [peerId, cd] of peerHitCooldownsRef.current.entries()) {
+        const nextCd = cd - dt;
+        if (nextCd <= 0) {
+          peerHitCooldownsRef.current.delete(peerId);
+        } else {
+          peerHitCooldownsRef.current.set(peerId, nextCd);
+        }
+      }
 
-      // Check collision between local car and remote players
+      // Check collision between local car and remote players (aggressor takedown + leader bounty)
       const collidedPeer = remotePlayerManagerRef.current.checkCollisionWithPlayer(player.x, player.y, 24);
-      if (collidedPeer && playerHitCooldownRef.current <= 0) {
-        playerHitCooldownRef.current = 0.55;
+      const pairCooldown = collidedPeer ? (peerHitCooldownsRef.current.get(collidedPeer.id) ?? 0) : 0;
+      if (collidedPeer && playerHitCooldownRef.current <= 0 && localInvulnTimerRef.current <= 0 && pairCooldown <= 0) {
+        peerHitCooldownsRef.current.set(collidedPeer.id, TAKEDOWN_PAIR_COOLDOWN_SEC);
         soundService.playHitSound('CAR');
         shakeTimerRef.current = 0.22;
+        const preCollisionSpeed = player.speed;
         player.speed = -player.speed * 0.45;
-        multiplayerService.sendHit(collidedPeer.id);
 
-        // Crash into another player: award +20 points in multiplayer
-        setScore(prev => prev + 20);
+        const leaderId = getCurrentMpLeaderId();
+        const takedown = evaluateTakedown(
+          { x: player.x, y: player.y, angle: player.angle, speed: preCollisionSpeed },
+          { x: collidedPeer.x, y: collidedPeer.y, angle: collidedPeer.angle, speed: collidedPeer.speed },
+          leaderId === collidedPeer.id
+        );
 
-        popupsRef.current.push({
-          id: nextPopupIdRef.current++,
-          text: `+20 PTS: ${collidedPeer.name}!`,
-          color: collidedPeer.color,
-          x: W * 0.5,
-          y: H - 120,
-          life: 1.2,
-        });
+        if (takedown.isAggressor) {
+          multiplayerService.sendHit(collidedPeer.id);
+          remotePlayerManagerRef.current.markInvulnerable(collidedPeer.id, TAKEDOWN_VICTIM_INVULN_SEC);
+          scoreRef.current += takedown.points;
+          setScore(prev => prev + takedown.points);
+
+          popupsRef.current.push({
+            id: nextPopupIdRef.current++,
+            text: takedown.isBounty
+              ? `👑 BOUNTY +${takedown.points} PTS: ${collidedPeer.name}!`
+              : `+${takedown.points} PTS: ${collidedPeer.name}!`,
+            color: takedown.isBounty ? '#ffbe0b' : collidedPeer.color,
+            x: W * 0.5,
+            y: H - 120,
+            life: 1.3,
+          });
+        }
+      }
+
+      // Low-population safety net (Host only): refill if active scorable targets drop below 12
+      if (multiplayerService.isHost && lowPopWaveCooldownRef.current <= 0 && timeLeftRef.current > 5) {
+        const aliveScorable = entityManager.entities.filter(
+          (e) => e.isAlive && !e.isHit && e.points > 0
+        ).length;
+        if (aliveScorable < 12) {
+          entityManager.spawnRushWave(10, tileMap, getAllMpPlayerCoords());
+          lowPopWaveCooldownRef.current = 6.0;
+        }
       }
 
       // 25 Hz local player state broadcast
@@ -1177,6 +1294,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       focalLength,
       W
     );
+    const currentLeaderId = getCurrentMpLeaderId();
     const remoteDrawables = remotePlayerManagerRef.current.getVisibleDrawables(
       camX,
       camY,
@@ -1184,7 +1302,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       camHeight,
       horizonY,
       focalLength,
-      W
+      W,
+      currentLeaderId
     );
 
     const allDrawables = [...buildingDrawables, ...entityDrawables, ...remoteDrawables];
@@ -1193,8 +1312,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       item.draw(ctx);
     }
 
-    // 3. Draw Player Car in Top Gear 3000 Behind-the-Car Perspective
-    player.drawRearView(ctx, W, H);
+    // 3. Draw Player Car in Top Gear 3000 Behind-the-Car Perspective (blink while invulnerable)
+    if (localInvulnTimerRef.current > 0) {
+      ctx.save();
+      ctx.globalAlpha = Math.floor(localInvulnTimerRef.current * 12) % 2 === 0 ? 0.5 : 1;
+      player.drawRearView(ctx, W, H);
+      ctx.restore();
+    } else {
+      player.drawRearView(ctx, W, H);
+    }
 
     // 4. Draw Floating Hit Score Popups
     for (const p of popupsRef.current) {
@@ -1241,7 +1367,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     });
 
     // Remote player dots on radar minimap
-    remotePlayerManagerRef.current.drawMinimap(ctx, mapX, mapY, scaleX, scaleY);
+    remotePlayerManagerRef.current.drawMinimap(ctx, mapX, mapY, scaleX, scaleY, currentLeaderId);
 
     // Camera FOV Cone on radar minimap
     const px = mapX + player.x * scaleX;
@@ -1512,7 +1638,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           <div className="mp-score-leaderboard">
             <div className="mp-leaderboard-header">PLACAR AO VIVO</div>
             <div className="mp-leaderboard-list">
-              {liveMpScores.map((racer, idx) => (
+              {liveMpScores.map((racer, idx) => {
+                const isLiveLeader = getLeaderPlayerId(liveMpScores) === racer.id;
+                return (
                 <div
                   key={racer.id}
                   className={`mp-leaderboard-row ${racer.isLocal ? 'is-local' : ''} ${racer.isDisconnected ? 'is-disconnected' : ''}`}
@@ -1523,12 +1651,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                     style={{ backgroundColor: racer.isDisconnected ? '#666666' : racer.color }}
                   />
                   <span className="mp-lb-name">
+                    {isLiveLeader ? '👑 ' : ''}
                     {racer.name}
                     {racer.isLocal ? ' (VOCÊ)' : racer.isDisconnected ? ' [OFF]' : ''}
                   </span>
                   <span className="mp-lb-score">{racer.score}</span>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </>

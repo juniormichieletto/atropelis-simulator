@@ -243,4 +243,47 @@ describe('Entity & EntityManager', () => {
     expect(car.color).toBe('#123456');
     expect(car.palette.body).toBe('#123456');
   });
+
+  it('interpolates network-mirrored NPCs smoothly and preserves active ragdoll hit physics', () => {
+    const npc = new Entity(100, 100, 'CAR');
+    npc.angle = 0;
+    npc.setNetworkTarget(200, 140, 0, Math.PI / 2, 120, false);
+
+    // One small frame must move smoothly toward target without snapping
+    npc.update(0.05);
+    expect(npc.x).toBeGreaterThan(100);
+    expect(npc.x).toBeLessThan(200);
+    expect(npc.y).toBeGreaterThan(100);
+    expect(npc.y).toBeLessThan(140);
+    expect(npc.angle).toBeGreaterThan(0);
+    expect(npc.angle).toBeLessThan(Math.PI / 2);
+
+    // Local ragdoll hit must not be overwritten back to false by stale network state
+    npc.triggerHit(100, 100, 0, 250);
+    expect(npc.isHit).toBe(true);
+    npc.setNetworkTarget(210, 140, 0, Math.PI / 2, 120, false);
+    expect(npc.isHit).toBe(true);
+  });
+
+  it('spawns multiplayer rush waves with unique IDs while avoiding player proximity', () => {
+    const manager = new EntityManager();
+    const map = new TileMap();
+    manager.initMultiplayer(6, map);
+    const initialIds = new Set(manager.entities.map((e) => e.id));
+    expect(initialIds.size).toBe(6);
+
+    const avoid = [{ x: 1000, y: 1000 }];
+    const spawnedCount = manager.spawnRushWave(8, map, avoid, 280);
+    expect(spawnedCount).toBe(8);
+    expect(manager.entities.length).toBe(14);
+
+    const allIds = new Set(manager.entities.map((e) => e.id));
+    expect(allIds.size).toBe(14);
+
+    for (const e of manager.entities) {
+      if (!initialIds.has(e.id)) {
+        expect(Math.hypot(e.x - avoid[0].x, e.y - avoid[0].y)).toBeGreaterThanOrEqual(280);
+      }
+    }
+  });
 });
