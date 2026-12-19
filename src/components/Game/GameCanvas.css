@@ -466,7 +466,46 @@ tr.is-disconnected {
   color: #8b8fa3;
 }
 
+.mp-results-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+}
+
+.mp-rematch-btn {
+  width: 100%;
+  background: linear-gradient(135deg, #00e5ff 0%, #00f5d4 100%);
+  color: #09051d;
+  border: 2px solid #fff;
+  font-family: 'Press Start 2P', monospace;
+  font-size: 11px;
+  padding: 14px 20px;
+  cursor: pointer;
+  border-radius: 4px;
+  box-shadow: 0 0 14px rgba(0, 245, 212, 0.55);
+  transition: all 0.2s;
+}
+
+.mp-rematch-btn:hover {
+  background: linear-gradient(135deg, #ffbe0b 0%, #00f5d4 100%);
+  box-shadow: 0 0 20px rgba(0, 245, 212, 0.85);
+  transform: translateY(-2px);
+}
+
+.mp-waiting-rematch {
+  width: 100%;
+  padding: 10px 12px;
+  background: rgba(255, 190, 11, 0.12);
+  border: 1px dashed #ffbe0b;
+  border-radius: 4px;
+  color: #ffbe0b;
+  font-size: 8px;
+  line-height: 1.5;
+}
+
 .mp-leave-btn {
+  width: 100%;
   background: #ff2a85;
   color: #fff;
   border: 2px solid #ff70a6;
@@ -708,5 +747,20 @@ tr.is-disconnected {
   .mp-final-table td {
     padding: 4px 5px;
     font-size: 7px;
+  }
+  .mp-results-actions {
+    gap: 8px;
+  }
+  .mp-rematch-btn {
+    font-size: 9px;
+    padding: 10px 14px;
+  }
+  .mp-leave-btn {
+    font-size: 8px;
+    padding: 9px 14px;
+  }
+  .mp-waiting-rematch {
+    font-size: 7px;
+    padding: 7px 10px;
   }
 }

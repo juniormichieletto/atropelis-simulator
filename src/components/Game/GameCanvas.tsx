@@ -15,6 +15,7 @@ interface GameCanvasProps {
   onGameOver: (score: number) => void;
   multiplayerService?: MultiplayerService;
   onBackToMenu?: () => void;
+  onRematch?: () => void;
 }
 
 interface ScorePopup {
@@ -43,6 +44,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   onGameOver,
   multiplayerService,
   onBackToMenu,
+  onRematch,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -103,6 +105,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const scoreRef = useRef(score);
   const showControlsRef = useRef(showControls);
   const onGameOverRef = useRef(onGameOver);
+  const onRematchRef = useRef(onRematch);
   const isPausedRef = useRef(Boolean(!multiplayerService && document.hidden));
   const speedTextRef = useRef<HTMLSpanElement>(null);
   const gearTextRef = useRef<HTMLSpanElement>(null);
@@ -153,6 +156,49 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
   useEffect(() => { showControlsRef.current = showControls; }, [showControls]);
   useEffect(() => { onGameOverRef.current = onGameOver; }, [onGameOver]);
+  useEffect(() => { onRematchRef.current = onRematch; }, [onRematch]);
+
+  const finalizeMultiplayerRace = () => {
+    if (!multiplayerService || mpFinalResultsRef.current) return;
+
+    const localRacer: MpLeaderboardRacer = {
+      id: multiplayerService.myId,
+      name: multiplayerService.myName,
+      score: scoreRef.current,
+      color: multiplayerService.myColor,
+      isLocal: true,
+      isDisconnected: false,
+    };
+    const remotes: MpLeaderboardRacer[] = Array.from(
+      remotePlayerManagerRef.current.players.values()
+    ).map((p) => ({
+      id: p.id,
+      name: p.name,
+      score: p.score,
+      color: p.color,
+      isLocal: false,
+      isDisconnected: p.isDisconnected,
+    }));
+    const sorted = [localRacer, ...remotes].sort((a, b) => b.score - a.score);
+    const myRank = sorted.findIndex((p) => p.isLocal) + 1;
+
+    LocalStorageService.saveMultiplayerScore(scoreRef.current, myRank, sorted.length);
+    const finalResults = { rank: myRank, racers: sorted };
+    mpFinalResultsRef.current = finalResults;
+    setMpFinalResults(finalResults);
+
+    // 1. Freeze player car, clear target, reset inputs
+    playerRef.current.speed = 0;
+    playerRef.current.clearTarget();
+    inputRef.current?.reset();
+
+    // 2. Pause game loop
+    isPausedRef.current = true;
+    setIsPaused(true);
+
+    // 3. Stop background music & engine audio nodes
+    soundService.stopBackgroundMusic();
+  };
 
   // Configure multiplayer callbacks and custom car palette if in multiplayer mode
   useEffect(() => {
@@ -195,6 +241,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       onPeerLeave: (peerId) => {
         remotePlayerManagerRef.current.markDisconnected(peerId);
         refreshMpLeaderboard();
+      },
+      onGameStarted: () => {
+        finalizeMultiplayerRace();
+        onRematchRef.current?.();
       },
       onRemotePlayerUpdate: (data) => {
         const prev = remotePlayerManagerRef.current.players.get(data.id);
@@ -260,49 +310,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   useEffect(() => {
     if (timeLeft <= 0) {
       if (multiplayerService) {
-        // Collect final standings and save to multiplayer score
-        const localRacer: MpLeaderboardRacer = {
-          id: multiplayerService.myId,
-          name: multiplayerService.myName,
-          score: scoreRef.current,
-          color: multiplayerService.myColor,
-          isLocal: true,
-          isDisconnected: false,
-        };
-        const remotes: MpLeaderboardRacer[] = Array.from(
-          remotePlayerManagerRef.current.players.values()
-        ).map((p) => ({
-          id: p.id,
-          name: p.name,
-          score: p.score,
-          color: p.color,
-          isLocal: false,
-          isDisconnected: p.isDisconnected,
-        }));
-        const sorted = [localRacer, ...remotes].sort((a, b) => b.score - a.score);
-        const myRank = sorted.findIndex((p) => p.isLocal) + 1;
-
-        LocalStorageService.saveMultiplayerScore(scoreRef.current, myRank, sorted.length);
-        const finalResults = { rank: myRank, racers: sorted };
-        mpFinalResultsRef.current = finalResults;
-        setMpFinalResults(finalResults);
-
-        // 1. Freeze player car, clear target, reset inputs
-        playerRef.current.speed = 0;
-        playerRef.current.clearTarget();
-        inputRef.current?.reset();
-
-        // 2. Pause game loop
-        isPausedRef.current = true;
-        setIsPaused(true);
-
-        // 3. Stop background music & engine audio nodes
-        soundService.stopBackgroundMusic();
+        finalizeMultiplayerRace();
       } else {
         onGameOverRef.current(scoreRef.current);
       }
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timeLeft, multiplayerService]);
+
+  const handlePlayAgain = () => {
+    if (!multiplayerService || !multiplayerService.isHost) return;
+    soundService.playUiSound();
+    multiplayerService.startGame();
+  };
 
   const handleInteraction = (clientX: number) => {
     const canvas = canvasRef.current;
@@ -1100,22 +1120,37 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               </tbody>
             </table>
 
-            <button
-              className="mp-leave-btn"
-              onClick={() => {
-                soundService.playUiSound();
-                if (multiplayerService) {
-                  multiplayerService.leave();
-                }
-                if (onBackToMenu) {
-                  onBackToMenu();
-                } else {
-                  onGameOver(score);
-                }
-              }}
-            >
-              VOLTAR AO MENU
-            </button>
+            <div className="mp-results-actions">
+              {multiplayerService?.isHost ? (
+                <button
+                  className="mp-rematch-btn"
+                  onClick={handlePlayAgain}
+                >
+                  JOGAR NOVAMENTE 🏁
+                </button>
+              ) : (
+                <div className="mp-waiting-rematch">
+                  ⏳ AGUARDANDO O HOST INICIAR NOVA CORRIDA...
+                </div>
+              )}
+
+              <button
+                className="mp-leave-btn"
+                onClick={() => {
+                  soundService.playUiSound();
+                  if (multiplayerService) {
+                    multiplayerService.leave();
+                  }
+                  if (onBackToMenu) {
+                    onBackToMenu();
+                  } else {
+                    onGameOver(score);
+                  }
+                }}
+              >
+                VOLTAR AO MENU
+              </button>
+            </div>
           </div>
         </div>
       )}

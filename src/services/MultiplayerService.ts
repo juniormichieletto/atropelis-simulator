@@ -12,6 +12,7 @@ export interface PlayerNetworkData {
   isBraking: boolean;
   score: number;
   timestamp: number;
+  raceId?: number;
 }
 
 export interface NpcNetworkData {
@@ -63,6 +64,7 @@ export class MultiplayerService {
   public isConnected: boolean = false;
   public isColorManuallySelected: boolean = false;
   public spawnSeed: number = 0;
+  public raceId: number = 0;
   public raceStartTime: number = 0;
   public peerOrder: string[] = [];
   public colorAssignments: Record<string, string> = {};
@@ -74,10 +76,10 @@ export class MultiplayerService {
   // Action senders
   private sendPeerInfoAction: ((data: RoomPeerInfo, recipientPeerId?: string) => void) | null = null;
   private sendPlayerStateAction: ((data: PlayerNetworkData) => void) | null = null;
-  private sendNpcStateAction: ((data: NpcNetworkData[]) => void) | null = null;
-  private sendStartGameAction: ((data: { timestamp: number; spawnSeed?: number; peerOrder?: string[]; colorAssignments?: Record<string, string> }) => void) | null = null;
-  private sendHitAction: ((data: { hitterId: string; targetId: string }) => void) | null = null;
-  private sendNpcHitAction: ((data: { npcId: number; hitterId: string; x: number; y: number; angle: number; speed: number }) => void) | null = null;
+  private sendNpcStateAction: ((data: { npcs: NpcNetworkData[]; raceId?: number } | NpcNetworkData[]) => void) | null = null;
+  private sendStartGameAction: ((data: { timestamp: number; spawnSeed?: number; raceId?: number; peerOrder?: string[]; colorAssignments?: Record<string, string> }) => void) | null = null;
+  private sendHitAction: ((data: { hitterId: string; targetId: string; raceId?: number }) => void) | null = null;
+  private sendNpcHitAction: ((data: { npcId: number; hitterId: string; x: number; y: number; angle: number; speed: number; raceId?: number }) => void) | null = null;
 
   constructor(name: string) {
     this.myName = name || 'Racer';
@@ -102,10 +104,10 @@ export class MultiplayerService {
         // Register action transmitters & receivers
         const peerInfoAction = this.room.makeAction<RoomPeerInfo>('peer_info');
         const playerStateAction = this.room.makeAction<PlayerNetworkData>('player_state');
-        const npcStateAction = this.room.makeAction<NpcNetworkData[]>('npc_state');
-        const startGameAction = this.room.makeAction<{ timestamp: number; spawnSeed?: number; peerOrder?: string[]; colorAssignments?: Record<string, string> }>('start_game');
-        const hitAction = this.room.makeAction<{ hitterId: string; targetId: string }>('hit_event');
-        const npcHitAction = this.room.makeAction<{ npcId: number; hitterId: string; x: number; y: number; angle: number; speed: number }>('npc_hit');
+        const npcStateAction = this.room.makeAction<{ npcs: NpcNetworkData[]; raceId?: number } | NpcNetworkData[]>('npc_state');
+        const startGameAction = this.room.makeAction<{ timestamp: number; spawnSeed?: number; raceId?: number; peerOrder?: string[]; colorAssignments?: Record<string, string> }>('start_game');
+        const hitAction = this.room.makeAction<{ hitterId: string; targetId: string; raceId?: number }>('hit_event');
+        const npcHitAction = this.room.makeAction<{ npcId: number; hitterId: string; x: number; y: number; angle: number; speed: number; raceId?: number }>('npc_hit');
 
         this.sendPeerInfoAction = (data, recipientPeerId) => {
           if (recipientPeerId) {
@@ -163,21 +165,34 @@ export class MultiplayerService {
 
         // Receive remote player positions
         playerStateAction.onMessage((data) => {
+          if (data.raceId !== undefined && this.raceId !== 0 && data.raceId !== this.raceId) return;
           this.callbacks.onRemotePlayerUpdate?.(data);
         });
 
         // Receive NPCs state (guests only)
-        npcStateAction.onMessage((npcs) => {
+        npcStateAction.onMessage((payload) => {
           if (!this.isHost) {
-            this.callbacks.onNpcUpdate?.(npcs);
+            if (Array.isArray(payload)) {
+              this.callbacks.onNpcUpdate?.(payload);
+            } else {
+              if (payload.raceId !== undefined && this.raceId !== 0 && payload.raceId !== this.raceId) return;
+              this.callbacks.onNpcUpdate?.(payload.npcs);
+            }
           }
         });
 
-        // Receive start game signal
-        startGameAction.onMessage((msg) => {
+        // Receive start game signal (only accept from a verified host peer)
+        startGameAction.onMessage((msg, { peerId }) => {
+          const sender = this.peers.get(peerId);
+          if (this.isHost || !sender?.isHost) return;
           this.raceStartTime = Date.now();
           if (msg.spawnSeed !== undefined) {
             this.spawnSeed = msg.spawnSeed;
+          }
+          if (msg.raceId !== undefined) {
+            this.raceId = msg.raceId;
+          } else if (msg.spawnSeed !== undefined) {
+            this.raceId = msg.spawnSeed;
           }
           if (msg.peerOrder) {
             this.peerOrder = msg.peerOrder;
@@ -192,12 +207,14 @@ export class MultiplayerService {
         });
 
         // Receive hit event
-        hitAction.onMessage(({ hitterId, targetId }) => {
+        hitAction.onMessage(({ hitterId, targetId, raceId }) => {
+          if (raceId !== undefined && this.raceId !== 0 && raceId !== this.raceId) return;
           this.callbacks.onPlayerHit?.(hitterId, targetId);
         });
 
         // Receive NPC hit event
         npcHitAction.onMessage((data) => {
+          if (data.raceId !== undefined && this.raceId !== 0 && data.raceId !== this.raceId) return;
           this.callbacks.onNpcHit?.(data.npcId, data.hitterId, data);
         });
 
@@ -264,7 +281,9 @@ export class MultiplayerService {
     const peerById = new Map(connectedPeers.map((p) => [p.id, p]));
     const allPeers = connectedPeers.map((p) => p.id).sort();
     const spawnSeed = Math.floor(Math.random() * 1000000) + 1;
+    const raceId = this.raceId + 1;
     this.spawnSeed = spawnSeed;
+    this.raceId = raceId;
     this.peerOrder = allPeers;
     this.raceStartTime = Date.now();
 
@@ -292,6 +311,7 @@ export class MultiplayerService {
     this.sendStartGameAction({
       timestamp: Date.now(),
       spawnSeed,
+      raceId,
       peerOrder: allPeers,
       colorAssignments,
     });
@@ -326,7 +346,7 @@ export class MultiplayerService {
     return Math.abs(h) || 42;
   }
 
-  sendPlayerUpdate(data: Omit<PlayerNetworkData, 'id' | 'name' | 'color' | 'timestamp'>) {
+  sendPlayerUpdate(data: Omit<PlayerNetworkData, 'id' | 'name' | 'color' | 'timestamp' | 'raceId'>) {
     if (!this.sendPlayerStateAction || !this.isConnected) return;
     this.sendPlayerStateAction({
       ...data,
@@ -334,22 +354,23 @@ export class MultiplayerService {
       name: this.myName,
       color: this.myColor,
       timestamp: Date.now(),
+      raceId: this.raceId,
     });
   }
 
   sendNpcUpdate(npcs: NpcNetworkData[]) {
     if (!this.isHost || !this.sendNpcStateAction || !this.isConnected) return;
-    this.sendNpcStateAction(npcs);
+    this.sendNpcStateAction({ npcs, raceId: this.raceId });
   }
 
   sendHit(targetId: string) {
     if (!this.sendHitAction) return;
-    this.sendHitAction({ hitterId: this.myId, targetId });
+    this.sendHitAction({ hitterId: this.myId, targetId, raceId: this.raceId });
   }
 
   sendNpcHit(npcId: number, x: number, y: number, angle: number, speed: number) {
     if (!this.sendNpcHitAction || !this.isConnected) return;
-    this.sendNpcHitAction({ npcId, hitterId: this.myId, x, y, angle, speed });
+    this.sendNpcHitAction({ npcId, hitterId: this.myId, x, y, angle, speed, raceId: this.raceId });
   }
 
   getConnectedPeers(): RoomPeerInfo[] {
@@ -415,6 +436,7 @@ export class MultiplayerService {
     this.peerOrder = [];
     this.colorAssignments = {};
     this.spawnSeed = 0;
+    this.raceId = 0;
     this.raceStartTime = 0;
     this.isConnected = false;
     this.roomId = '';

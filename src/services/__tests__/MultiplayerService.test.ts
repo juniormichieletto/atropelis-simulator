@@ -190,4 +190,77 @@ describe('MultiplayerService', () => {
 
     service.leave();
   });
+
+  it('rejects start_game from non-host peers and isolates stale events by raceId', async () => {
+    const trystero = await import('trystero');
+    const handlers: Record<string, (data: unknown, meta: { peerId: string }) => void> = {};
+    vi.mocked(trystero.joinRoom).mockReturnValueOnce({
+      makeAction: vi.fn((name: string) => ({
+        send: vi.fn().mockResolvedValue(undefined),
+        onMessage: vi.fn((cb: (data: unknown, meta: { peerId: string }) => void) => {
+          handlers[name] = cb;
+        }),
+        onReceiveProgress: vi.fn(),
+        onReceive: vi.fn(),
+      })),
+      onPeerJoin: vi.fn(),
+      onPeerLeave: vi.fn(),
+      leave: vi.fn(),
+      ping: vi.fn().mockResolvedValue(45),
+    } as unknown as ReturnType<typeof trystero.joinRoom>);
+
+    const onGameStarted = vi.fn();
+    const onRemotePlayerUpdate = vi.fn();
+    const onNpcUpdate = vi.fn();
+    const onPlayerHit = vi.fn();
+    const onNpcHit = vi.fn();
+
+    const service = new MultiplayerService('GuestRacer');
+    service.setCallbacks({
+      onGameStarted,
+      onRemotePlayerUpdate,
+      onNpcUpdate,
+      onPlayerHit,
+      onNpcHit,
+    });
+    await service.join('REMATCH_ROOM', false);
+
+    // Register a non-host peer and a host peer
+    handlers['peer_info']({ id: 'guest_2', name: 'G2', color: '#00e5ff', isHost: false, isReady: true }, { peerId: 'guest_2' });
+    handlers['peer_info']({ id: 'host_1', name: 'H1', color: '#e74c3c', isHost: true, isReady: true }, { peerId: 'host_1' });
+
+    // Non-host start_game must be rejected
+    handlers['start_game']({ timestamp: 1000, spawnSeed: 111, raceId: 1 }, { peerId: 'guest_2' });
+    expect(onGameStarted).not.toHaveBeenCalled();
+
+    // Host start_game is accepted and sets raceId = 2
+    handlers['start_game']({ timestamp: 2000, spawnSeed: 222, raceId: 2 }, { peerId: 'host_1' });
+    expect(onGameStarted).toHaveBeenCalledTimes(1);
+    expect(service.raceId).toBe(2);
+
+    // Stale events from raceId = 1 must be ignored
+    handlers['player_state']({ id: 'host_1', name: 'H1', color: '#e74c3c', x: 1, y: 1, angle: 0, speed: 0, steerVisual: 0, isBraking: false, score: 99, timestamp: 1500, raceId: 1 }, { peerId: 'host_1' });
+    handlers['npc_state']({ npcs: [], raceId: 1 }, { peerId: 'host_1' });
+    handlers['hit_event']({ hitterId: 'host_1', targetId: service.myId, raceId: 1 }, { peerId: 'host_1' });
+    handlers['npc_hit']({ npcId: 10, hitterId: 'host_1', x: 0, y: 0, angle: 0, speed: 50, raceId: 1 }, { peerId: 'host_1' });
+
+    expect(onRemotePlayerUpdate).not.toHaveBeenCalled();
+    expect(onNpcUpdate).not.toHaveBeenCalled();
+    expect(onPlayerHit).not.toHaveBeenCalled();
+    expect(onNpcHit).not.toHaveBeenCalled();
+
+    // Events matching current raceId = 2 are processed
+    handlers['player_state']({ id: 'host_1', name: 'H1', color: '#e74c3c', x: 2, y: 2, angle: 0, speed: 0, steerVisual: 0, isBraking: false, score: 5, timestamp: 2500, raceId: 2 }, { peerId: 'host_1' });
+    handlers['npc_state']({ npcs: [], raceId: 2 }, { peerId: 'host_1' });
+    handlers['hit_event']({ hitterId: 'host_1', targetId: service.myId, raceId: 2 }, { peerId: 'host_1' });
+    handlers['npc_hit']({ npcId: 10, hitterId: 'host_1', x: 0, y: 0, angle: 0, speed: 50, raceId: 2 }, { peerId: 'host_1' });
+
+    expect(onRemotePlayerUpdate).toHaveBeenCalledTimes(1);
+    expect(onNpcUpdate).toHaveBeenCalledTimes(1);
+    expect(onPlayerHit).toHaveBeenCalledTimes(1);
+    expect(onNpcHit).toHaveBeenCalledTimes(1);
+
+    service.leave();
+    expect(service.raceId).toBe(0);
+  });
 });

@@ -32,6 +32,7 @@ function App() {
 
   const [userName, setUserName] = useState<string>(() => LocalStorageService.getName() || '');
   const [activeMpService, setActiveMpService] = useState<MultiplayerService | null>(null);
+  const [mpRaceKey, setMpRaceKey] = useState(0);
 
   const handleNameSubmitted = (name: string) => {
     setUserName(name);
@@ -73,7 +74,12 @@ function App() {
   const handleStartMultiplayerGame = (service: MultiplayerService) => {
     clearRoomQueryParam();
     setActiveMpService(service);
+    setMpRaceKey(0);
     setCurrentView('MULTIPLAYER_GAME');
+  };
+
+  const handleMultiplayerRematch = () => {
+    setMpRaceKey((prev) => prev + 1);
   };
 
   return (
@@ -113,11 +119,13 @@ function App() {
       )}
       {currentView === 'MULTIPLAYER_GAME' && (
         <GameCanvas
+          key={mpRaceKey}
           multiplayerService={activeMpService || undefined}
           onGameOver={() => {
             handleBackToMenu();
           }}
           onBackToMenu={handleBackToMenu}
+          onRematch={handleMultiplayerRematch}
         />
       )}
     </div>

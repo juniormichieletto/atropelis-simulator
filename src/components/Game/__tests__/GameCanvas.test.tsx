@@ -30,6 +30,7 @@ describe('GameCanvas Multiplayer Mode', () => {
       sendHit: vi.fn(),
       sendNpcHit: vi.fn(),
       broadcastHit: vi.fn(),
+      startGame: vi.fn(),
       leave: vi.fn(),
       getPing: vi.fn().mockResolvedValue(42),
       getMyColor: vi.fn(() => '#ff2a85'),
@@ -119,6 +120,93 @@ describe('GameCanvas Multiplayer Mode', () => {
     fireEvent.click(screen.getByText('VOLTAR AO MENU'));
     expect(mockMpService.leave).toHaveBeenCalledTimes(1);
     expect(onBackToMenuMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows the host to start a rematch directly from the final results screen without leaving the room', () => {
+    const onRematchMock = vi.fn();
+    let registeredCallbacks: MultiplayerEventCallback | null = null;
+    mockMpService.setCallbacks = vi.fn((cbs) => {
+      registeredCallbacks = cbs;
+    });
+
+    render(
+      <GameCanvas
+        multiplayerService={mockMpService as MultiplayerService}
+        onGameOver={vi.fn()}
+        onRematch={onRematchMock}
+      />
+    );
+
+    act(() => {
+      vi.advanceTimersByTime(61000);
+    });
+
+    const playAgainBtn = screen.getByRole('button', { name: /JOGAR NOVAMENTE/i });
+    expect(playAgainBtn).toBeInTheDocument();
+
+    fireEvent.click(playAgainBtn);
+    expect(mockMpService.startGame).toHaveBeenCalledTimes(1);
+    expect(mockMpService.leave).not.toHaveBeenCalled();
+
+    act(() => {
+      registeredCallbacks?.onGameStarted?.();
+    });
+    expect(onRematchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows waiting message for guests on the final results screen and triggers rematch when host restarts', () => {
+    const onRematchMock = vi.fn();
+    let registeredCallbacks: MultiplayerEventCallback | null = null;
+    mockMpService.isHost = false;
+    mockMpService.setCallbacks = vi.fn((cbs) => {
+      registeredCallbacks = cbs;
+    });
+
+    render(
+      <GameCanvas
+        multiplayerService={mockMpService as MultiplayerService}
+        onGameOver={vi.fn()}
+        onRematch={onRematchMock}
+      />
+    );
+
+    act(() => {
+      vi.advanceTimersByTime(61000);
+    });
+
+    expect(screen.queryByRole('button', { name: /JOGAR NOVAMENTE/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/AGUARDANDO O HOST INICIAR NOVA CORRIDA/i)).toBeInTheDocument();
+
+    act(() => {
+      registeredCallbacks?.onGameStarted?.();
+    });
+    expect(onRematchMock).toHaveBeenCalledTimes(1);
+    expect(mockMpService.leave).not.toHaveBeenCalled();
+  });
+
+  it('finalizes and saves guest score before remounting if rematch starts before timer expires', () => {
+    const onRematchMock = vi.fn();
+    let registeredCallbacks: MultiplayerEventCallback | null = null;
+    mockMpService.isHost = false;
+    mockMpService.setCallbacks = vi.fn((cbs) => {
+      registeredCallbacks = cbs;
+    });
+
+    render(
+      <GameCanvas
+        multiplayerService={mockMpService as MultiplayerService}
+        onGameOver={vi.fn()}
+        onRematch={onRematchMock}
+      />
+    );
+
+    // Host starts rematch while guest's local timer has not hit 0 yet
+    act(() => {
+      registeredCallbacks?.onGameStarted?.();
+    });
+
+    expect(LocalStorageService.getMultiplayerScores().length).toBe(1);
+    expect(onRematchMock).toHaveBeenCalledTimes(1);
   });
 
   it('stops background music, freezes game loop, and ignores input/hits when match time expires', () => {
