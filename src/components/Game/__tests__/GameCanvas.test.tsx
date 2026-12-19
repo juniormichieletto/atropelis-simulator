@@ -1501,3 +1501,191 @@ describe('GameCanvas Part 3 - Competitive MP Balance, Takedowns, Guest Sync & Ru
     expect(waveSpy).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('GameCanvas Part 4 - Drift, Nitro, Near-Miss & Tactile Surfaces', () => {
+  let animationCallback: ((time: number) => void) | null = null;
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.useFakeTimers();
+    animationCallback = null;
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      animationCallback = cb;
+      return 1;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    soundService.setMuted(false);
+    localStorage.clear();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const stepFrames = (startTime: number, count: number, stepMs: number = 50) => {
+    let t = startTime;
+    act(() => {
+      if (!animationCallback) return;
+      animationCallback(t);
+      for (let i = 0; i < count; i++) {
+        t += stepMs;
+        animationCallback(t);
+      }
+    });
+    return t;
+  };
+
+  it('activates Nitro via Shift and button, surges speed, plays sound, and does not trigger 2-finger brake while steering', () => {
+    vi.spyOn(EntityManager.prototype, 'spawnEntity').mockImplementation(() => {});
+    vi.spyOn(TileMap.prototype, 'isColliding').mockReturnValue(false);
+    vi.spyOn(TileMap.prototype, 'isWater').mockReturnValue(false);
+    vi.spyOn(TileMap.prototype, 'getTileAt').mockReturnValue('ROAD');
+    const nitroSpy = vi.spyOn(soundService, 'playNitroSound');
+    const { container } = render(<GameCanvas onGameOver={vi.fn()} skipControlsOverlay />);
+    const canvas = container.querySelector('.game-canvas')!;
+    const speedSpan = container.querySelector('.speed .tach-row span:last-child');
+    const nitroBtn = screen.getByRole('button', { name: 'Nitro' });
+
+    // Finish 1.8s countdown and accelerate to cruising speed
+    let t = stepFrames(1000, 20, 100);
+    t = stepFrames(t, 20, 100);
+    const cruiseKmh = parseInt(speedSpan?.textContent || '0', 10);
+    expect(cruiseKmh).toBeGreaterThanOrEqual(90);
+
+    // Hold Shift -> activates Nitro surge and plays sound
+    fireEvent.keyDown(window, { code: 'ShiftLeft', key: 'Shift' });
+    t = stepFrames(t, 6, 100);
+    const nitroKmh = parseInt(speedSpan?.textContent || '0', 10);
+    expect(nitroSpy).toHaveBeenCalledTimes(1);
+    expect(nitroKmh).toBeGreaterThan(cruiseKmh + 15);
+    expect(screen.getByTestId('nitro-bar-fill').classList.contains('is-active')).toBe(true);
+
+    // Release Shift
+    fireEvent.keyUp(window, { code: 'ShiftLeft', key: 'Shift' });
+    t = stepFrames(t, 2, 100);
+
+    // Simulate multi-touch: 1 finger steering on canvas + 1 finger tapping Nitro button (must NOT brake!)
+    fireEvent.touchStart(canvas, {
+      touches: [{ clientX: 800, clientY: 300, target: canvas }],
+    });
+    fireEvent.touchStart(nitroBtn, {
+      touches: [
+        { clientX: 800, clientY: 300, target: canvas },
+        { clientX: 500, clientY: 700, target: nitroBtn },
+      ],
+    });
+    stepFrames(t, 4, 100);
+    expect(nitroSpy).toHaveBeenCalledTimes(2);
+    expect(parseInt(speedSpan?.textContent || '0', 10)).toBeGreaterThan(cruiseKmh);
+  });
+
+  it('supports Arcade Drift via Space + steer and DRIFT button, recharging Nitro and firing release boost', () => {
+    vi.spyOn(EntityManager.prototype, 'spawnEntity').mockImplementation(() => {});
+    vi.spyOn(TileMap.prototype, 'isColliding').mockReturnValue(false);
+    vi.spyOn(TileMap.prototype, 'isWater').mockReturnValue(false);
+    vi.spyOn(TileMap.prototype, 'getTileAt').mockReturnValue('ROAD');
+    const driftBoostSpy = vi.spyOn(soundService, 'playDriftBoostSound');
+    render(<GameCanvas onGameOver={vi.fn()} skipControlsOverlay />);
+    const nitroBar = screen.getByTestId('nitro-bar-fill');
+    const driftBtn = screen.getByRole('button', { name: 'Drift' });
+
+    // Finish countdown & build speed > 140
+    let t = stepFrames(1000, 20, 100);
+    t = stepFrames(t, 12, 100);
+    const nitroBefore = parseFloat(nitroBar.style.width || '0');
+
+    // Drift right with Space + D for 0.6s -> charges Tier 1 boost and increases Nitro
+    fireEvent.keyDown(window, { code: 'KeyD', key: 'd' });
+    fireEvent.keyDown(window, { code: 'Space', key: ' ' });
+    t = stepFrames(t, 7, 100);
+    expect(driftBtn.classList.contains('is-drifting')).toBe(true);
+    const nitroDuring = parseFloat(nitroBar.style.width || '0');
+    expect(nitroDuring).toBeGreaterThan(nitroBefore);
+
+    // Release Space -> triggers Tier 1 boost sound
+    fireEvent.keyUp(window, { code: 'Space', key: ' ' });
+    fireEvent.keyUp(window, { code: 'KeyD', key: 'd' });
+    t = stepFrames(t, 2, 100);
+    expect(driftBoostSpy).toHaveBeenCalledTimes(1);
+    expect(driftBoostSpy).toHaveBeenLastCalledWith(1);
+
+    // Drift via on-screen DRIFT button mouseDown/Up
+    fireEvent.keyDown(window, { code: 'KeyA', key: 'a' });
+    fireEvent.mouseDown(driftBtn);
+    t = stepFrames(t, 7, 100);
+    fireEvent.mouseUp(driftBtn);
+    fireEvent.keyUp(window, { code: 'KeyA', key: 'a' });
+    stepFrames(t, 2, 100);
+    expect(driftBoostSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('awards +2 near-miss bonus once when skimming past a car at speed, recharges Nitro, and extends combo', () => {
+    const nearMissSpy = vi.spyOn(soundService, 'playNearMissSound');
+    const origW = window.innerWidth;
+    const origH = window.innerHeight;
+    Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1024 });
+    Object.defineProperty(window, 'innerHeight', { writable: true, configurable: true, value: 768 });
+
+    let spawned = false;
+    vi.spyOn(EntityManager.prototype, 'spawnEntity').mockImplementation(function (this: EntityManager) {
+      if (!spawned) {
+        spawned = true;
+        const person = new Entity(520, 850, 'PERSON');
+        person.speed = 0;
+        person.angle = 0;
+        // Lateral offset +24px at tz=82 puts the car safely beside the bumper inside the near-miss zone
+        const car = new Entity(610, 874, 'CAR');
+        car.speed = 0;
+        car.angle = 0;
+        this.entities.push(person, car);
+      }
+    });
+
+    try {
+      render(<GameCanvas onGameOver={vi.fn()} skipControlsOverlay />);
+      const nitroBar = screen.getByTestId('nitro-bar-fill');
+
+      // Step past countdown and drive past both targets at ~33 FPS (30ms ticks)
+      const t = stepFrames(1000, 20, 100);
+      stepFrames(t, 45, 30);
+
+      expect(nearMissSpy).toHaveBeenCalledTimes(1);
+      // +1 (PERSON) + +2 (NEAR-MISS) = 3
+      expect(screen.getByText('SCORE: 3')).toBeInTheDocument();
+      expect(parseFloat(nitroBar.style.width || '0')).toBeGreaterThan(60);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: origW });
+      Object.defineProperty(window, 'innerHeight', { writable: true, configurable: true, value: origH });
+    }
+  });
+
+  it('slows car on off-road tactile surfaces, displays surface chip, and cuts through drag with Nitro', () => {
+    const getTileSpy = vi.spyOn(TileMap.prototype, 'getTileAt').mockReturnValue('GRASS');
+    const { container } = render(<GameCanvas onGameOver={vi.fn()} skipControlsOverlay />);
+    const speedSpan = container.querySelector('.speed .tach-row span:last-child');
+    const surfaceChip = screen.getByTestId('surface-chip');
+
+    // Finish countdown & drive on GRASS
+    let t = stepFrames(1000, 20, 100);
+    t = stepFrames(t, 25, 100);
+
+    expect(surfaceChip.textContent).toBe('🌿 GRAMA');
+    expect(surfaceChip.style.display).toBe('inline-block');
+    const grassKmh = parseInt(speedSpan?.textContent || '0', 10);
+    expect(grassKmh).toBeGreaterThan(0);
+    expect(grassKmh).toBeLessThanOrEqual(78);
+
+    // Nitro ignores GRASS drag penalty
+    fireEvent.keyDown(window, { code: 'ShiftLeft', key: 'Shift' });
+    t = stepFrames(t, 8, 100);
+    const nitroGrassKmh = parseInt(speedSpan?.textContent || '0', 10);
+    expect(nitroGrassKmh).toBeGreaterThan(grassKmh + 20);
+    fireEvent.keyUp(window, { code: 'ShiftLeft', key: 'Shift' });
+
+    // Switching back to ROAD hides the surface chip
+    getTileSpy.mockReturnValue('ROAD');
+    stepFrames(t, 2, 100);
+    expect(surfaceChip.style.display).toBe('none');
+  });
+});

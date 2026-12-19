@@ -215,6 +215,84 @@ class SoundService {
     });
   }
 
+  playNitroSound() {
+    if (this.muted) return;
+    this.init();
+    if (!this.audioCtx) return;
+    const now = this.audioCtx.currentTime;
+
+    const osc = this.audioCtx.createOscillator();
+    const filter = this.audioCtx.createBiquadFilter();
+    const gain = this.audioCtx.createGain();
+
+    osc.type = 'sawtooth';
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1100, now);
+    filter.Q.value = 1.6;
+
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.exponentialRampToValueAtTime(780, now + 0.32);
+
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.005, now + 0.32);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.audioCtx.destination);
+    osc.start(now);
+    osc.stop(now + 0.32);
+
+    this.playNoiseBurst(now, 0.26, 1600, 0.25, 'bandpass', 1.3);
+  }
+
+  playDriftBoostSound(tier: 1 | 2) {
+    if (this.muted) return;
+    this.init();
+    if (!this.audioCtx) return;
+    const now = this.audioCtx.currentTime;
+
+    const notes = tier === 2 ? [783.99, 1046.5, 1567.98] : [659.25, 987.77];
+    notes.forEach((freq, idx) => {
+      if (!this.audioCtx) return;
+      const osc = this.audioCtx.createOscillator();
+      const gain = this.audioCtx.createGain();
+      const t = now + idx * 0.04;
+      osc.type = idx % 2 === 0 ? 'triangle' : 'sine';
+      osc.connect(gain);
+      gain.connect(this.audioCtx.destination);
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(tier === 2 ? 0.16 : 0.13, t);
+      gain.gain.exponentialRampToValueAtTime(0.005, t + 0.2);
+      osc.start(t);
+      osc.stop(t + 0.2);
+    });
+
+    if (tier === 2) {
+      this.playNoiseBurst(now, 0.22, 1900, 0.22, 'bandpass', 1.4);
+    }
+  }
+
+  playNearMissSound() {
+    if (this.muted) return;
+    this.init();
+    if (!this.audioCtx) return;
+    const now = this.audioCtx.currentTime;
+
+    this.playNoiseBurst(now, 0.15, 2400, 0.22, 'bandpass', 1.8);
+
+    const osc = this.audioCtx.createOscillator();
+    const gain = this.audioCtx.createGain();
+    osc.type = 'sine';
+    osc.connect(gain);
+    gain.connect(this.audioCtx.destination);
+    osc.frequency.setValueAtTime(1318.51, now);
+    osc.frequency.exponentialRampToValueAtTime(1760, now + 0.14);
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.005, now + 0.14);
+    osc.start(now);
+    osc.stop(now + 0.14);
+  }
+
   playHitSound(type: 'PERSON' | 'BIKE' | 'MOTORCYCLE' | 'CAR' | 'WALL', comboCount: number = 1) {
     if (this.muted) return;
     this.init();
@@ -327,7 +405,13 @@ class SoundService {
    * Updates the continuous multi-harmonic sports-car engine purr, 5-speed RPM curve,
    * and exhaust filter resonance.
    */
-  updateEngineSound(speed: number, steerAmount: number = 0, isBraking: boolean = false) {
+  updateEngineSound(
+    speed: number,
+    steerAmount: number = 0,
+    isBraking: boolean = false,
+    isNitroActive: boolean = false,
+    isDrifting: boolean = false
+  ) {
     if (this.muted || !this.audioCtx || !this.isMusicPlaying) return;
 
     if (!this.engineOsc1 || !this.engineOsc2 || !this.engineOsc3 || !this.engineGain || !this.engineFilter) {
@@ -349,7 +433,7 @@ class SoundService {
 
     // Warm V6/V8 fundamental (42 Hz idle -> ~135 Hz redline), plus 5th-harmonic growl & sub-rumble
     const rpmFactor = isBraking ? Math.max(0.15, gearProgress * 0.72) : gearProgress;
-    const baseFreq = 42 + gear * 9 + rpmFactor * 48 + absSpeed * 0.05;
+    const baseFreq = (42 + gear * 9 + rpmFactor * 48 + absSpeed * 0.05) * (isNitroActive ? 1.18 : 1.0);
     const harmonicFreq = baseFreq * 1.503; // Slight detune on 5th harmonic gives authentic multi-cylinder purr
     const subFreq = baseFreq * 0.5;
 
@@ -358,10 +442,17 @@ class SoundService {
     this.engineOsc3.frequency.setTargetAtTime(subFreq, now, 0.055);
 
     // Warm lowpass exhaust resonance opens smoothly with throttle/RPM
-    const cutoff = 155 + gear * 45 + rpmFactor * 260 + Math.abs(steerAmount) * 65 - (isBraking ? 60 : 0);
+    const cutoff =
+      155 +
+      gear * 45 +
+      rpmFactor * 260 +
+      Math.abs(steerAmount) * 65 -
+      (isBraking ? 60 : 0) +
+      (isNitroActive ? 320 : 0) +
+      (isDrifting ? 160 : 0);
     this.engineFilter.frequency.setTargetAtTime(Math.max(120, cutoff), now, 0.06);
 
-    const targetGain = 0.042 + Math.min(0.052, (absSpeed / 380) * 0.052);
+    const targetGain = 0.042 + Math.min(0.052, (absSpeed / 380) * 0.052) + (isNitroActive ? 0.014 : 0);
     this.engineGain.gain.setTargetAtTime(targetGain, now, 0.06);
   }
 

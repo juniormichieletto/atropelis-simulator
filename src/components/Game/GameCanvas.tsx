@@ -29,6 +29,16 @@ import {
   evaluateTakedown,
   getLeaderPlayerId,
 } from './MultiplayerTakedown';
+import {
+  NEAR_MISS_NITRO_REWARD,
+  NEAR_MISS_POINTS,
+  NITRO_MAX,
+  NITRO_MIN_TO_ACTIVATE,
+  TURBO_START_NITRO_BONUS,
+  getHitNitroReward,
+  getSurfaceProfile,
+  isNearMiss,
+} from './DrivingMechanics';
 
 const COUNTDOWN_STEP_SEC = 0.6;
 const COUNTDOWN_TOTAL_SEC = COUNTDOWN_STEP_SEC * 3;
@@ -162,6 +172,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const speedTextRef = useRef<HTMLSpanElement>(null);
   const gearTextRef = useRef<HTMLSpanElement>(null);
   const rpmFillRef = useRef<HTMLDivElement>(null);
+  const nitroFillRef = useRef<HTMLDivElement>(null);
+  const nitroLabelRef = useRef<HTMLSpanElement>(null);
+  const surfaceBadgeRef = useRef<HTMLSpanElement>(null);
+  const nitroBtnRef = useRef<HTMLButtonElement>(null);
+  const driftBtnRef = useRef<HTMLButtonElement>(null);
+  const nearMissedIdsRef = useRef<Set<number>>(new Set());
 
   const isPointerDownRef = useRef(false);
   const shakeTimerRef = useRef(0);
@@ -293,6 +309,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     // 1. Freeze player car, clear target, reset inputs
     playerRef.current.speed = 0;
+    playerRef.current.cancelDrift();
+    playerRef.current.isNitroActive = false;
     playerRef.current.clearTarget();
     inputRef.current?.reset();
 
@@ -344,6 +362,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     // 1. Freeze player car, clear target, reset inputs
     playerRef.current.speed = 0;
+    playerRef.current.cancelDrift();
+    playerRef.current.isNitroActive = false;
     playerRef.current.clearTarget();
     inputRef.current?.reset();
 
@@ -632,6 +652,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
         return;
       }
+      if (
+        !showControlsRef.current &&
+        !soloFinalResultsRef.current &&
+        !mpFinalResultsRef.current &&
+        e.code === 'Space'
+      ) {
+        e.preventDefault();
+      }
       resumeGameRef.current(false);
       if (
         showControlsRef.current &&
@@ -645,6 +673,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const isHudTarget = (target: EventTarget | null) => {
       return target instanceof Element && Boolean(
         target.closest('.game-hud') ||
+        target.closest('.driving-actions-bar') ||
+        target.closest('.drive-action-btn') ||
         target.closest('.quit-btn') ||
         target.closest('.pause-btn') ||
         target.closest('.mute-btn') ||
@@ -676,8 +706,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       playerRef.current.clearTarget();
     };
 
-    const syncTouchBrake = (touches: TouchList) => {
-      const isTwoFingerBrake = touches.length >= 2;
+    const getCanvasTouches = (touches: TouchList) => {
+      return Array.from(touches).filter((touch) => !isHudTarget(touch.target));
+    };
+
+    const syncTouchBrake = (canvasTouches: Touch[]) => {
+      const isTwoFingerBrake = canvasTouches.length >= 2;
       inputRef.current?.setManualInput({
         forward: false,
         backward: isTwoFingerBrake,
@@ -690,28 +724,31 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (mpFinalResultsRef.current || soloFinalResultsRef.current) return;
       resumeGameRef.current(false);
       if (isHudTarget(e.target) || isPausedRef.current) return;
-      isPointerDownRef.current = true;
-      syncTouchBrake(e.touches);
-      if (e.touches[0]) {
-        handleInteraction(e.touches[0].clientX);
+      const canvasTouches = getCanvasTouches(e.touches);
+      isPointerDownRef.current = canvasTouches.length > 0;
+      syncTouchBrake(canvasTouches);
+      if (canvasTouches[0]) {
+        handleInteraction(canvasTouches[0].clientX);
       }
     };
 
     const handleTouchMove = (e: TouchEvent) => {
       if (mpFinalResultsRef.current || soloFinalResultsRef.current || isPausedRef.current) return;
-      syncTouchBrake(e.touches);
-      if (isPointerDownRef.current && e.touches[0]) {
-        handleInteraction(e.touches[0].clientX);
+      const canvasTouches = getCanvasTouches(e.touches);
+      syncTouchBrake(canvasTouches);
+      if (isPointerDownRef.current && canvasTouches[0]) {
+        handleInteraction(canvasTouches[0].clientX);
       }
     };
 
     const handleTouchEnd = (e: TouchEvent) => {
-      syncTouchBrake(e.touches);
-      if (e.touches.length === 0) {
+      const canvasTouches = getCanvasTouches(e.touches);
+      syncTouchBrake(canvasTouches);
+      if (canvasTouches.length === 0) {
         isPointerDownRef.current = false;
         playerRef.current.clearTarget();
-      } else if (e.touches[0]) {
-        handleInteraction(e.touches[0].clientX);
+      } else if (canvasTouches[0]) {
+        handleInteraction(canvasTouches[0].clientX);
       }
     };
 
@@ -875,6 +912,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const wantsTurboStart = input.forward || isPointerDownRef.current;
       if (wantsTurboStart) {
         player.speed = player.maxSpeed * 1.1;
+        player.addNitro(TURBO_START_NITRO_BONUS);
         if (!multiplayerService) {
           runStatsRef.current.turboStart = true;
         }
@@ -901,25 +939,46 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const oldX = player.x;
     const oldY = player.y;
 
+    // Resolve tactile road surface & action inputs (Drift / Nitro)
+    const surface = tileMap.isWater(player.x, player.y)
+      ? getSurfaceProfile('WATER')
+      : getSurfaceProfile(tileMap.getTileAt(player.x, player.y));
+    const actions = inputRef.current.getActionInput();
+
     // Auto-accelerate is active once the controls overlay is dismissed
-    player.update(dt, {
+    const driveEvents = player.update(dt, {
       ...input,
+      ...actions,
+      surface,
       autoAccelerate: !showControlsRef.current,
     });
 
-    // Shallow water drag: allow driving through water at reduced speed (~45% maxSpeed)
-    if (tileMap.isWater(player.x, player.y)) {
-      const maxWaterSpeed = player.maxSpeed * 0.45;
-      player.speed *= Math.pow(0.25, dt);
-      if (player.speed > maxWaterSpeed) {
-        player.speed = maxWaterSpeed;
-      } else if (player.speed < -maxWaterSpeed * 0.6) {
-        player.speed = -maxWaterSpeed * 0.6;
-      }
+    if (driveEvents.nitroStarted) {
+      soundService.playNitroSound();
+    }
+    if (driveEvents.driftBoostReleased !== 0) {
+      soundService.playDriftBoostSound(driveEvents.driftBoostReleased);
+      const canvas = canvasRef.current;
+      const W = canvas ? canvas.width : window.innerWidth;
+      const H = canvas ? canvas.height : window.innerHeight;
+      popupsRef.current.push({
+        id: nextPopupIdRef.current++,
+        text: driveEvents.driftBoostReleased === 2 ? 'SUPER DRIFT!' : 'DRIFT BOOST!',
+        color: driveEvents.driftBoostReleased === 2 ? '#ffbe0b' : '#00e5ff',
+        x: W * 0.5,
+        y: H < 520 ? H - 115 : H - 148,
+        life: 0.95,
+      });
     }
 
     // Update continuous Top Gear 3000 engine sound & 5-speed transmission pitch
-    soundService.updateEngineSound(player.speed, player.steerVisual, player.isBraking);
+    soundService.updateEngineSound(
+      player.speed,
+      player.steerVisual,
+      player.isBraking,
+      player.isNitroActive,
+      player.isDrifting
+    );
 
     // Building Wall Hull Collision with tight 7px hull matching the 3D car body
     const hullRadius = 7;
@@ -950,6 +1009,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         player.x = oldX;
         player.y = oldY;
         player.speed = -player.speed * 0.45; // Bounce back on head-on hit
+        player.cancelDrift();
         // Nudge angle slightly so auto-accelerate doesn't trap the car in a 90-degree bounce loop
         player.angle += (player.steerVisual >= 0 ? 1 : -1) * 0.32;
       }
@@ -1040,6 +1100,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (entity.points > 0) {
           comboCountRef.current += 1;
           comboTimerRef.current = COMBO_WINDOW_SEC;
+          player.addNitro(getHitNitroReward(entity.type));
           const comboScore = calculateComboScore(entity.points, comboCountRef.current);
           const tier = getComboTier(comboCountRef.current);
           totalPoints = comboScore.totalPoints;
@@ -1056,6 +1117,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         } else if (entity.type === 'CAR') {
           hadActiveCombo = comboCountRef.current >= 2;
           resetComboState();
+          player.addNitro(getHitNitroReward('CAR'));
+          player.cancelDrift();
         }
 
         if (!multiplayerService) {
@@ -1130,8 +1193,74 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           player.speed *= 0.65;
           player.angle += (entityScreenX >= carScreenX ? -1 : 1) * 0.15;
         }
+      } else if (
+        entity.type === 'CAR' &&
+        !nearMissedIdsRef.current.has(entity.id) &&
+        isNearMiss({
+          entityScreenX,
+          entityScreenY,
+          entityVisualHalfW,
+          carScreenX,
+          carHalfW,
+          carFrontY,
+          carRearY,
+          carScale,
+          playerSpeed: player.speed,
+        })
+      ) {
+        nearMissedIdsRef.current.add(entity.id);
+        if (comboCountRef.current > 0) {
+          comboTimerRef.current = COMBO_WINDOW_SEC;
+        }
+        const nextScore = scoreRef.current + NEAR_MISS_POINTS;
+        if (!multiplayerService) {
+          if (
+            initialBestScoreRef.current !== null &&
+            !recordBrokenRef.current &&
+            nextScore > initialBestScoreRef.current
+          ) {
+            recordBrokenRef.current = true;
+            setRecordBroken(true);
+            soundService.playNewRecordSound();
+            if (canvas) {
+              popupsRef.current.push({
+                id: nextPopupIdRef.current++,
+                text: 'NOVO RECORDE!',
+                color: '#ffbe0b',
+                x: W * 0.5,
+                y: carFrontY - 52,
+                life: 1.3,
+              });
+            }
+          }
+          scoreRef.current = nextScore;
+        } else {
+          scoreRef.current = nextScore;
+        }
+        setScore(prev => prev + NEAR_MISS_POINTS);
+        player.addNitro(NEAR_MISS_NITRO_REWARD);
+        soundService.playNearMissSound();
+        if (canvas) {
+          popupsRef.current.push({
+            id: nextPopupIdRef.current++,
+            text: `RASPÃO! +${NEAR_MISS_POINTS}`,
+            color: '#00f5d4',
+            x: entityScreenX,
+            y: carFrontY - 24,
+            life: 0.9,
+          });
+        }
       }
     });
+
+    if (nearMissedIdsRef.current.size > 40) {
+      const aliveIds = new Set(entityManager.entities.map((e) => e.id));
+      for (const id of nearMissedIdsRef.current) {
+        if (!aliveIds.has(id)) {
+          nearMissedIdsRef.current.delete(id);
+        }
+      }
+    }
 
     // Update remote players and network synchronization
     remotePlayerManagerRef.current.update(dt);
@@ -1322,6 +1451,28 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       player.drawRearView(ctx, W, H);
     }
 
+    // Subtle radial edge speed lines during Nitro or Drift Release Boost
+    if (player.isNitroActive || player.driftBoostTimer > 0) {
+      ctx.save();
+      const lineColor = player.isNitroActive ? 'rgba(0, 229, 255, 0.55)' : 'rgba(255, 190, 11, 0.55)';
+      ctx.strokeStyle = lineColor;
+      ctx.lineWidth = player.isNitroActive ? 2.5 : 2;
+      const cx = W * 0.5;
+      const cy = baseHorizonY + 40;
+      const lineCount = 14;
+      const phase = player.wheelPhase * 1.4;
+      for (let i = 0; i < lineCount; i++) {
+        const angle = (i / lineCount) * Math.PI * 2 + Math.sin(phase + i) * 0.04;
+        const innerR = Math.min(W, H) * (0.42 + ((i * 19 + phase * 3) % 10) * 0.015);
+        const outerR = Math.max(W, H) * 0.72;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(angle) * innerR, cy + Math.sin(angle) * innerR);
+        ctx.lineTo(cx + Math.cos(angle) * outerR, cy + Math.sin(angle) * outerR);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     // 4. Draw Floating Hit Score Popups
     for (const p of popupsRef.current) {
       ctx.save();
@@ -1394,7 +1545,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     // Update Top Gear 3000 HUD Tachometer, Gear & Speed via Refs (scaled to realistic city KM/H)
     const rawSpeed = Math.abs(player.speed);
     const displayKmh = Math.round(rawSpeed * 0.28); // ~98 KM/H at cruising maxSpeed (350), ~108 KM/H with boost
-    const gearThresholds = [22, 45, 68, 90, 120];
+    const gearThresholds = [22, 45, 68, 90, 155];
     let gearIdx = 0;
     while (gearIdx < gearThresholds.length - 1 && displayKmh > gearThresholds[gearIdx]) {
       gearIdx++;
@@ -1419,6 +1570,36 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     if (comboBarFillRef.current) {
       const comboPct = Math.max(0, Math.min(100, (comboTimerRef.current / COMBO_WINDOW_SEC) * 100));
       comboBarFillRef.current.style.width = `${comboPct}%`;
+    }
+
+    const nitroPct = Math.round((player.nitro / NITRO_MAX) * 100);
+    const nitroReady = player.nitro >= NITRO_MIN_TO_ACTIVATE;
+    if (nitroFillRef.current) {
+      nitroFillRef.current.style.width = `${nitroPct}%`;
+      nitroFillRef.current.classList.toggle('is-active', player.isNitroActive);
+      nitroFillRef.current.classList.toggle('is-ready', !player.isNitroActive && nitroReady);
+    }
+    if (nitroLabelRef.current) {
+      nitroLabelRef.current.textContent = player.isNitroActive ? '⚡ BOOST!' : '⚡ NITRO';
+    }
+    if (surfaceBadgeRef.current) {
+      const surfaceProfile = getSurfaceProfile(player.currentSurface);
+      if (surfaceProfile.badge) {
+        surfaceBadgeRef.current.textContent = surfaceProfile.badge;
+        surfaceBadgeRef.current.style.display = 'inline-block';
+      } else {
+        surfaceBadgeRef.current.textContent = '';
+        surfaceBadgeRef.current.style.display = 'none';
+      }
+    }
+    if (nitroBtnRef.current) {
+      nitroBtnRef.current.classList.toggle('is-active', player.isNitroActive);
+      nitroBtnRef.current.classList.toggle('is-ready', !player.isNitroActive && nitroReady);
+    }
+    if (driftBtnRef.current) {
+      driftBtnRef.current.classList.toggle('is-drifting', player.isDrifting);
+      driftBtnRef.current.classList.toggle('tier-1', player.isDrifting && player.driftTier === 1);
+      driftBtnRef.current.classList.toggle('tier-2', player.isDrifting && player.driftTier === 2);
     }
   };
 
@@ -1446,7 +1627,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             <p className="controls-title">CONTROLS (AUTO-GAS)</p>
             <p><strong>A / D</strong> or <strong>LEFT / RIGHT ARROWS</strong> TO STEER</p>
             <p><strong>HOLD LEFT / RIGHT SCREEN</strong> TO STEER (TOUCH/MOUSE)</p>
-            <p><strong>W / UP</strong> NITRO BOOST &bull; <strong>S / DOWN / 2-FINGER TOUCH</strong> BRAKE / REV</p>
+            <p><strong>W / UP</strong> GAS &bull; <strong>S / DOWN / 2-FINGER TOUCH</strong> BRAKE / REV</p>
+            <p><strong>SHIFT / ⚡</strong> NITRO &bull; <strong>SPACE / 🌀</strong> DRIFT</p>
             <p><strong>ESC / P</strong> PAUSE</p>
 
             <div className="scoring-guide">
@@ -1455,6 +1637,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               <div className="score-item bike">BIKE: <span className="pts">+2 PTS</span></div>
               <div className="score-item motorcycle">MOTORCYCLE: <span className="pts">+5 PTS</span></div>
               <div className="score-item car">TRAFFIC CAR: <span className="pts penalty">-5 PTS</span></div>
+              <div className="score-item near-miss">NEAR-MISS (CAR): <span className="pts">+2 PTS</span></div>
             </div>
 
             <p className="hint">Tap or press any key to launch (ESC / P to pause)</p>
@@ -1781,8 +1964,83 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             <div className="rpm-bar-track">
               <div ref={rpmFillRef} className="rpm-bar-fill" />
             </div>
+            <div className="nitro-meter">
+              <div className="nitro-meter-row">
+                <span ref={nitroLabelRef} className="nitro-label">⚡ NITRO</span>
+                <span ref={surfaceBadgeRef} className="surface-chip" data-testid="surface-chip" />
+              </div>
+              <div className="nitro-bar-track">
+                <div ref={nitroFillRef} className="nitro-bar-fill is-ready" data-testid="nitro-bar-fill" />
+              </div>
+            </div>
           </div>
         </div>
+        {!showControls && !soloFinalResults && !mpFinalResults && !isManualPaused && (
+          <div className="driving-actions-bar" aria-label="Ações de direção">
+            <button
+              ref={driftBtnRef}
+              type="button"
+              className="drive-action-btn drift-btn"
+              aria-label="Drift"
+              onTouchStart={(e) => {
+                e.stopPropagation();
+                inputRef.current?.setManualActions({ drift: true });
+              }}
+              onTouchEnd={(e) => {
+                e.stopPropagation();
+                inputRef.current?.setManualActions({ drift: false });
+              }}
+              onTouchCancel={(e) => {
+                e.stopPropagation();
+                inputRef.current?.setManualActions({ drift: false });
+              }}
+              onMouseDown={(e) => {
+                e.stopPropagation();
+                inputRef.current?.setManualActions({ drift: true });
+              }}
+              onMouseUp={(e) => {
+                e.stopPropagation();
+                inputRef.current?.setManualActions({ drift: false });
+              }}
+              onMouseLeave={() => {
+                inputRef.current?.setManualActions({ drift: false });
+              }}
+            >
+              🌀 DRIFT
+            </button>
+            <button
+              ref={nitroBtnRef}
+              type="button"
+              className="drive-action-btn nitro-btn is-ready"
+              aria-label="Nitro"
+              onTouchStart={(e) => {
+                e.stopPropagation();
+                inputRef.current?.setManualActions({ nitro: true });
+              }}
+              onTouchEnd={(e) => {
+                e.stopPropagation();
+                inputRef.current?.setManualActions({ nitro: false });
+              }}
+              onTouchCancel={(e) => {
+                e.stopPropagation();
+                inputRef.current?.setManualActions({ nitro: false });
+              }}
+              onMouseDown={(e) => {
+                e.stopPropagation();
+                inputRef.current?.setManualActions({ nitro: true });
+              }}
+              onMouseUp={(e) => {
+                e.stopPropagation();
+                inputRef.current?.setManualActions({ nitro: false });
+              }}
+              onMouseLeave={() => {
+                inputRef.current?.setManualActions({ nitro: false });
+              }}
+            >
+              ⚡ NITRO
+            </button>
+          </div>
+        )}
         <div className="hud-group right">
           <div className="hud-item timer">TIME: {Math.floor(timeLeft / 60)}:{(timeLeft % 60).toString().padStart(2, '0')}</div>
           <div className="hud-actions-row">

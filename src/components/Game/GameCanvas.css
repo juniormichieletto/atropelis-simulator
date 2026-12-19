@@ -243,6 +243,130 @@
   transition: width 0.06s linear;
 }
 
+/* Part 4: Nitro Meter, Tactile Surface Chip & Driving Action Buttons */
+.nitro-meter {
+  margin-top: 6px;
+}
+
+.nitro-meter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
+.nitro-label {
+  font-size: 7px;
+  color: #00e5ff;
+  letter-spacing: 0.4px;
+}
+
+.surface-chip {
+  display: none;
+  font-size: 6px;
+  color: #09051d;
+  background: #ffbe0b;
+  padding: 2px 4px;
+  border-radius: 2px;
+  white-space: nowrap;
+}
+
+.nitro-bar-track {
+  width: 100%;
+  height: 6px;
+  background: #121028;
+  border: 1px solid #00e5ff;
+  overflow: hidden;
+}
+
+.nitro-bar-fill {
+  height: 100%;
+  width: 50%;
+  background: linear-gradient(90deg, #3b82f6 0%, #00e5ff 100%);
+  transition: width 0.05s linear;
+}
+
+.nitro-bar-fill.is-ready {
+  box-shadow: 0 0 8px rgba(0, 229, 255, 0.7);
+}
+
+.nitro-bar-fill.is-active {
+  background: linear-gradient(90deg, #ffbe0b 0%, #00e5ff 55%, #ffffff 100%);
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.95);
+}
+
+.driving-actions-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 10px;
+  pointer-events: auto;
+}
+
+.drive-action-btn {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 9px;
+  color: #fff;
+  background: rgba(12, 8, 36, 0.88);
+  border: 2px solid #00e5ff;
+  padding: 10px 12px;
+  border-radius: 4px;
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+  box-shadow: 3px 3px 0px #050210;
+  transition: transform 0.08s ease, box-shadow 0.1s ease;
+}
+
+.drive-action-btn:active {
+  transform: scale(0.94);
+}
+
+.drive-action-btn.drift-btn {
+  border-color: #a855f7;
+  color: #e9d5ff;
+}
+
+.drive-action-btn.drift-btn.is-drifting {
+  background: rgba(168, 85, 247, 0.35);
+  box-shadow: 0 0 14px rgba(168, 85, 247, 0.85), 3px 3px 0px #050210;
+}
+
+.drive-action-btn.drift-btn.tier-1 {
+  border-color: #00e5ff;
+  color: #00e5ff;
+  box-shadow: 0 0 16px rgba(0, 229, 255, 0.9), 3px 3px 0px #050210;
+}
+
+.drive-action-btn.drift-btn.tier-2 {
+  border-color: #ffbe0b;
+  color: #ffbe0b;
+  box-shadow: 0 0 18px rgba(255, 190, 11, 0.95), 3px 3px 0px #050210;
+}
+
+.drive-action-btn.nitro-btn {
+  border-color: #475569;
+  color: #94a3b8;
+}
+
+.drive-action-btn.nitro-btn.is-ready {
+  border-color: #00e5ff;
+  color: #00e5ff;
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.55), 3px 3px 0px #050210;
+}
+
+.drive-action-btn.nitro-btn.is-active {
+  background: linear-gradient(135deg, #00e5ff 0%, #ffbe0b 100%);
+  border-color: #ffffff;
+  color: #09051d;
+  box-shadow: 0 0 20px rgba(0, 229, 255, 0.95), 3px 3px 0px #050210;
+}
+
+.score-item.near-miss .pts {
+  color: #00f5d4;
+}
+
 .timer {
   color: #ff2a85;
   border-color: #ff2a85;
@@ -1098,6 +1222,27 @@ tr.is-disconnected {
   .speed {
     min-width: 120px;
   }
+  .nitro-meter {
+    margin-top: 4px;
+  }
+  .nitro-label {
+    font-size: 6px;
+  }
+  .surface-chip {
+    font-size: 5px;
+    padding: 1px 3px;
+  }
+  .nitro-bar-track {
+    height: 4px;
+  }
+  .driving-actions-bar {
+    gap: 6px;
+  }
+  .drive-action-btn {
+    padding: 7px 8px;
+    font-size: 7px;
+    border-width: 2px;
+  }
   .game-hud.bottom {
     bottom: max(12px, calc(8px + env(safe-area-inset-bottom, 0px)));
     left: 10px;
@@ -1180,6 +1325,27 @@ tr.is-disconnected {
   }
   .rpm-bar-track {
     height: 4px;
+  }
+  .nitro-meter {
+    margin-top: 3px;
+  }
+  .nitro-label {
+    font-size: 5px;
+  }
+  .surface-chip {
+    font-size: 5px;
+    padding: 1px 3px;
+  }
+  .nitro-bar-track {
+    height: 4px;
+  }
+  .driving-actions-bar {
+    gap: 6px;
+  }
+  .drive-action-btn {
+    padding: 6px 8px;
+    font-size: 7px;
+    border-width: 2px;
   }
   .pause-btn,
   .mute-btn,

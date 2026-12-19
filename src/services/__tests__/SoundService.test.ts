@@ -198,4 +198,35 @@ describe('SoundService', () => {
     soundService.playComboBreakSound();
     expect(capturedOscs.length).toBe(0);
   });
+
+  it('plays Nitro, Drift Boost (tier 1 & 2), Near-Miss sounds, modulates engine for nitro/drift, and suppresses when muted', () => {
+    soundService.playNitroSound();
+    const ctx = (soundService as unknown as { audioCtx: AudioContext }).audioCtx;
+    expect(ctx.createOscillator).toHaveBeenCalledTimes(1);
+
+    vi.mocked(ctx.createOscillator).mockClear();
+    soundService.playDriftBoostSound(1);
+    expect(ctx.createOscillator).toHaveBeenCalledTimes(2);
+
+    vi.mocked(ctx.createOscillator).mockClear();
+    soundService.playDriftBoostSound(2);
+    expect(ctx.createOscillator).toHaveBeenCalledTimes(3);
+
+    vi.mocked(ctx.createOscillator).mockClear();
+    soundService.playNearMissSound();
+    expect(ctx.createOscillator).toHaveBeenCalledTimes(1);
+
+    soundService.startBackgroundMusic();
+    soundService.updateEngineSound(420, 0.5, false, true, false);
+    soundService.updateEngineSound(300, -0.8, false, false, true);
+    soundService.stopBackgroundMusic();
+
+    vi.mocked(ctx.createOscillator).mockClear();
+    soundService.setMuted(true);
+    soundService.playNitroSound();
+    soundService.playDriftBoostSound(1);
+    soundService.playDriftBoostSound(2);
+    soundService.playNearMissSound();
+    expect(ctx.createOscillator).not.toHaveBeenCalled();
+  });
 });

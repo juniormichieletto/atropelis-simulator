@@ -906,6 +906,16 @@ export class TileMap {
     return this.grid[row][col] === 'WATER';
   }
 
+  /**
+   * Returns the tile type at world coordinates (x, y), defaulting to 'ROAD' outside bounds.
+   */
+  getTileAt(x: number, y: number): TileType {
+    const col = Math.floor(x / this.tileSize);
+    const row = Math.floor(y / this.tileSize);
+    if (row < 0 || row >= this.rows || col < 0 || col >= this.cols) return 'ROAD';
+    return this.grid[row][col];
+  }
+
   private renderMinimapTiles(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number) {
     const tileW = width / this.cols;
     const tileH = height / this.rows;
