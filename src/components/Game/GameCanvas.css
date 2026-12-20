@@ -56,7 +56,155 @@
 .score {
   color: #00e5ff;
   border-color: #00e5ff;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
+
+.best-score-label {
+  font-size: 8px;
+  color: #a5b4fc;
+  letter-spacing: 0.5px;
+}
+
+.best-score-label.is-new-record {
+  color: #ffbe0b;
+  text-shadow: 0 0 8px rgba(255, 190, 11, 0.75);
+}
+
+/* Part 2: Visible Combo Multiplier HUD */
+.combo-hud {
+  position: absolute;
+  top: 38px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  pointer-events: none;
+  min-width: 190px;
+  padding: 8px 12px;
+  background: rgba(9, 5, 29, 0.9);
+  border: 2px solid #00e5ff;
+  border-radius: 6px;
+  box-shadow: 0 0 14px rgba(0, 229, 255, 0.45), 4px 4px 0px #050210;
+  font-family: 'Press Start 2P', monospace;
+}
+
+.combo-hud-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.combo-mult-label {
+  font-size: 10px;
+  color: #00e5ff;
+}
+
+.combo-hits-badge {
+  font-size: 7px;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.14);
+  padding: 2px 5px;
+  border-radius: 3px;
+}
+
+.combo-bar-track {
+  width: 100%;
+  height: 6px;
+  background: #1b1738;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  overflow: hidden;
+}
+
+.combo-bar-fill {
+  height: 100%;
+  width: 100%;
+  background: #00e5ff;
+  transition: width 0.05s linear;
+}
+
+.combo-hud.tier-2 {
+  border-color: #00f5d4;
+  box-shadow: 0 0 16px rgba(0, 245, 212, 0.55), 4px 4px 0px #050210;
+}
+.combo-hud.tier-2 .combo-mult-label { color: #00f5d4; }
+.combo-hud.tier-2 .combo-bar-fill { background: #00f5d4; }
+
+.combo-hud.tier-3 {
+  border-color: #ffbe0b;
+  box-shadow: 0 0 18px rgba(255, 190, 11, 0.6), 4px 4px 0px #050210;
+}
+.combo-hud.tier-3 .combo-mult-label { color: #ffbe0b; }
+.combo-hud.tier-3 .combo-bar-fill { background: #ffbe0b; }
+
+.combo-hud.tier-4 {
+  border-color: #ff7b00;
+  box-shadow: 0 0 20px rgba(255, 123, 0, 0.65), 4px 4px 0px #050210;
+}
+.combo-hud.tier-4 .combo-mult-label { color: #ff7b00; }
+.combo-hud.tier-4 .combo-bar-fill { background: #ff7b00; }
+
+.combo-hud.tier-5.is-overdrive {
+  border-color: #ff2a85;
+  box-shadow: 0 0 24px rgba(255, 42, 133, 0.85), 4px 4px 0px #050210;
+  animation: overdrivePulse 0.45s ease-in-out infinite alternate;
+}
+.combo-hud.tier-5.is-overdrive .combo-mult-label {
+  color: #ff2a85;
+  text-shadow: 0 0 10px rgba(255, 42, 133, 0.9);
+}
+.combo-hud.tier-5.is-overdrive .combo-bar-fill {
+  background: linear-gradient(90deg, #ffbe0b 0%, #ff2a85 100%);
+}
+
+@keyframes overdrivePulse {
+  from { transform: translateX(-50%) scale(1); }
+  to { transform: translateX(-50%) scale(1.06); }
+}
+
+/* Part 2: Compact Tactical Radar Legend */
+.radar-legend {
+  position: absolute;
+  top: 176px;
+  right: 20px;
+  width: 150px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 6px;
+  background: rgba(9, 5, 29, 0.85);
+  border: 2px solid #00e5ff;
+  border-radius: 3px;
+  font-family: 'Press Start 2P', monospace;
+  font-size: 6px;
+  color: #fff;
+  pointer-events: none;
+  z-index: 50;
+  box-sizing: border-box;
+}
+
+.radar-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.radar-dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+
+.radar-dot.person { background: #FF9F43; }
+.radar-dot.bike { background: #00e5ff; }
+.radar-dot.moto {
+  background: #c77dff;
+  box-shadow: 0 0 4px #c77dff;
+}
+.radar-dot.car { background: #ff2a55; }
 
 .speed {
   color: #ffbe0b;
@@ -93,6 +241,130 @@
   width: 0%;
   background: linear-gradient(90deg, #00e5ff 0%, #ffbe0b 65%, #ff2a85 100%);
   transition: width 0.06s linear;
+}
+
+/* Part 4: Nitro Meter, Tactile Surface Chip & Driving Action Buttons */
+.nitro-meter {
+  margin-top: 6px;
+}
+
+.nitro-meter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
+.nitro-label {
+  font-size: 7px;
+  color: #00e5ff;
+  letter-spacing: 0.4px;
+}
+
+.surface-chip {
+  display: none;
+  font-size: 6px;
+  color: #09051d;
+  background: #ffbe0b;
+  padding: 2px 4px;
+  border-radius: 2px;
+  white-space: nowrap;
+}
+
+.nitro-bar-track {
+  width: 100%;
+  height: 6px;
+  background: #121028;
+  border: 1px solid #00e5ff;
+  overflow: hidden;
+}
+
+.nitro-bar-fill {
+  height: 100%;
+  width: 50%;
+  background: linear-gradient(90deg, #3b82f6 0%, #00e5ff 100%);
+  transition: width 0.05s linear;
+}
+
+.nitro-bar-fill.is-ready {
+  box-shadow: 0 0 8px rgba(0, 229, 255, 0.7);
+}
+
+.nitro-bar-fill.is-active {
+  background: linear-gradient(90deg, #ffbe0b 0%, #00e5ff 55%, #ffffff 100%);
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.95);
+}
+
+.driving-actions-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 10px;
+  pointer-events: auto;
+}
+
+.drive-action-btn {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 9px;
+  color: #fff;
+  background: rgba(12, 8, 36, 0.88);
+  border: 2px solid #00e5ff;
+  padding: 10px 12px;
+  border-radius: 4px;
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+  box-shadow: 3px 3px 0px #050210;
+  transition: transform 0.08s ease, box-shadow 0.1s ease;
+}
+
+.drive-action-btn:active {
+  transform: scale(0.94);
+}
+
+.drive-action-btn.drift-btn {
+  border-color: #a855f7;
+  color: #e9d5ff;
+}
+
+.drive-action-btn.drift-btn.is-drifting {
+  background: rgba(168, 85, 247, 0.35);
+  box-shadow: 0 0 14px rgba(168, 85, 247, 0.85), 3px 3px 0px #050210;
+}
+
+.drive-action-btn.drift-btn.tier-1 {
+  border-color: #00e5ff;
+  color: #00e5ff;
+  box-shadow: 0 0 16px rgba(0, 229, 255, 0.9), 3px 3px 0px #050210;
+}
+
+.drive-action-btn.drift-btn.tier-2 {
+  border-color: #ffbe0b;
+  color: #ffbe0b;
+  box-shadow: 0 0 18px rgba(255, 190, 11, 0.95), 3px 3px 0px #050210;
+}
+
+.drive-action-btn.nitro-btn {
+  border-color: #475569;
+  color: #94a3b8;
+}
+
+.drive-action-btn.nitro-btn.is-ready {
+  border-color: #00e5ff;
+  color: #00e5ff;
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.55), 3px 3px 0px #050210;
+}
+
+.drive-action-btn.nitro-btn.is-active {
+  background: linear-gradient(135deg, #00e5ff 0%, #ffbe0b 100%);
+  border-color: #ffffff;
+  color: #09051d;
+  box-shadow: 0 0 20px rgba(0, 229, 255, 0.95), 3px 3px 0px #050210;
+}
+
+.score-item.near-miss .pts {
+  color: #00f5d4;
 }
 
 .timer {
@@ -531,6 +803,7 @@ tr.is-disconnected {
   pointer-events: auto;
 }
 
+.pause-btn,
 .mute-btn,
 .orientation-btn {
   background-color: #8e44ad;
@@ -547,6 +820,16 @@ tr.is-disconnected {
   justify-content: center;
 }
 
+.pause-btn {
+  background-color: #24194a;
+  border-color: #ffbe0b;
+}
+
+.pause-btn:hover {
+  background-color: #ffbe0b;
+  color: #09051d;
+}
+
 .mute-btn {
   background-color: #102a43;
   border-color: #00e5ff;
@@ -560,9 +843,309 @@ tr.is-disconnected {
   background-color: #be2edd;
 }
 
+.pause-btn:active,
 .mute-btn:active,
 .orientation-btn:active {
   transform: scale(0.95);
+}
+
+/* 3-2-1-GO! Launch Countdown */
+.countdown-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 80;
+}
+
+.countdown-digit {
+  font-family: 'Press Start 2P', monospace;
+  font-size: clamp(48px, 12vw, 108px);
+  color: #00e5ff;
+  text-shadow:
+    0 0 24px rgba(0, 229, 255, 0.85),
+    6px 6px 0px #09051d,
+    10px 10px 0px rgba(255, 42, 133, 0.65);
+  animation: countdownPop 0.35s ease-out;
+}
+
+.countdown-digit.is-go {
+  color: #ffbe0b;
+  text-shadow:
+    0 0 28px rgba(255, 190, 11, 0.9),
+    6px 6px 0px #ff2a85,
+    10px 10px 0px #09051d;
+}
+
+@keyframes countdownPop {
+  0% { transform: scale(1.45); opacity: 0.4; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+/* Manual Pause Overlay (Solo) */
+.pause-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(5, 2, 20, 0.82);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 105;
+  pointer-events: auto;
+}
+
+.pause-card {
+  background: #09051d;
+  border: 4px solid #ffbe0b;
+  box-shadow: 0 0 25px rgba(255, 190, 11, 0.4), 8px 8px 0px #ff2a85;
+  border-radius: 8px;
+  padding: 26px 30px;
+  width: min(90%, 360px);
+  text-align: center;
+  font-family: 'Press Start 2P', monospace;
+}
+
+.pause-title {
+  color: #ffbe0b;
+  font-size: 16px;
+  margin: 0 0 20px 0;
+  text-shadow: 3px 3px 0px #ff2a85;
+}
+
+.pause-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pause-action-btn {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 10px;
+  padding: 13px 16px;
+  border: 2px solid #fff;
+  cursor: pointer;
+  color: #fff;
+  box-shadow: 4px 4px 0px #050210;
+  transition: transform 0.15s ease;
+}
+
+.pause-action-btn:hover {
+  transform: translateY(-2px);
+}
+
+.pause-action-btn.resume-btn {
+  background: linear-gradient(135deg, #00e5ff 0%, #00f5d4 100%);
+  color: #09051d;
+}
+
+.pause-action-btn.restart-btn {
+  background: #ffbe0b;
+  color: #09051d;
+}
+
+.pause-action-btn.menu-btn-pause {
+  background: #ff2a85;
+}
+
+/* Solo Final Results Modal */
+.solo-results-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(5, 2, 20, 0.92);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+  backdrop-filter: blur(4px);
+  pointer-events: auto;
+}
+
+.solo-results-card {
+  background: #09051d;
+  border: 3px solid #00e5ff;
+  box-shadow: 0 0 28px rgba(0, 229, 255, 0.45), 8px 8px 0px #ff2a85;
+  border-radius: 8px;
+  padding: 22px 24px;
+  max-width: 480px;
+  width: 92%;
+  max-height: 92dvh;
+  overflow-y: auto;
+  text-align: center;
+  font-family: 'Press Start 2P', monospace;
+  color: #fff;
+}
+
+.solo-results-title {
+  color: #ff2a85;
+  font-size: 16px;
+  margin: 0 0 12px 0;
+  text-shadow: 0 0 8px #ff2a85;
+}
+
+.solo-results-hero {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.solo-grade-badge {
+  padding: 8px 14px;
+  border: 2px solid #fff;
+  font-size: 12px;
+  border-radius: 4px;
+}
+
+.solo-grade-badge.grade-s {
+  background: rgba(255, 190, 11, 0.22);
+  border-color: #ffbe0b;
+  color: #ffbe0b;
+  box-shadow: 0 0 14px rgba(255, 190, 11, 0.6);
+}
+
+.solo-grade-badge.grade-a {
+  background: rgba(0, 245, 212, 0.18);
+  border-color: #00f5d4;
+  color: #00f5d4;
+}
+
+.solo-grade-badge.grade-b {
+  background: rgba(0, 229, 255, 0.18);
+  border-color: #00e5ff;
+  color: #00e5ff;
+}
+
+.solo-grade-badge.grade-c {
+  background: rgba(165, 180, 252, 0.18);
+  border-color: #a5b4fc;
+  color: #a5b4fc;
+}
+
+.solo-grade-badge.grade-d {
+  background: rgba(255, 42, 133, 0.18);
+  border-color: #ff2a85;
+  color: #ff70a6;
+}
+
+.solo-final-score {
+  font-size: 18px;
+  color: #00e5ff;
+  text-shadow: 0 0 10px rgba(0, 229, 255, 0.55);
+}
+
+.solo-record-badge {
+  display: inline-block;
+  padding: 6px 12px;
+  background: rgba(255, 190, 11, 0.2);
+  border: 2px solid #ffbe0b;
+  color: #ffbe0b;
+  font-size: 9px;
+  border-radius: 4px;
+  margin-bottom: 10px;
+  text-shadow: 0 0 8px rgba(255, 190, 11, 0.5);
+}
+
+.solo-prev-best {
+  color: #94a3b8;
+  font-size: 8px;
+  margin: 0 0 10px 0;
+}
+
+.solo-title-box {
+  background: rgba(255, 42, 133, 0.12);
+  border: 2px dashed #ff2a85;
+  border-radius: 4px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+}
+
+.solo-award-title {
+  color: #ffbe0b;
+  font-size: 11px;
+  margin-bottom: 6px;
+}
+
+.solo-award-subtitle {
+  color: #cbd5e1;
+  font-family: sans-serif;
+  font-size: 12px;
+}
+
+.solo-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.solo-stat-item {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid #33235b;
+  border-radius: 4px;
+  padding: 8px 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 7px;
+}
+
+.solo-stat-label {
+  color: #cbd5e1;
+}
+
+.solo-stat-value {
+  color: #00f5d4;
+  font-weight: bold;
+}
+
+.solo-stat-value.penalty {
+  color: #ff2a85;
+}
+
+.solo-results-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.solo-rematch-btn {
+  width: 100%;
+  background: linear-gradient(135deg, #00e5ff 0%, #00f5d4 100%);
+  color: #09051d;
+  border: 2px solid #fff;
+  font-family: 'Press Start 2P', monospace;
+  font-size: 11px;
+  padding: 13px 18px;
+  cursor: pointer;
+  border-radius: 4px;
+  box-shadow: 0 0 14px rgba(0, 245, 212, 0.55);
+}
+
+.solo-rematch-btn:hover {
+  background: linear-gradient(135deg, #ffbe0b 0%, #00f5d4 100%);
+  transform: translateY(-2px);
+}
+
+.solo-menu-btn {
+  width: 100%;
+  background: #ff2a85;
+  color: #fff;
+  border: 2px solid #ff70a6;
+  font-family: 'Press Start 2P', monospace;
+  font-size: 10px;
+  padding: 12px 18px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.solo-menu-btn:hover {
+  background: #ff4797;
+  transform: translateY(-2px);
 }
 
 .rotate-prompt-overlay {
@@ -639,17 +1222,55 @@ tr.is-disconnected {
   .speed {
     min-width: 120px;
   }
+  .nitro-meter {
+    margin-top: 4px;
+  }
+  .nitro-label {
+    font-size: 6px;
+  }
+  .surface-chip {
+    font-size: 5px;
+    padding: 1px 3px;
+  }
+  .nitro-bar-track {
+    height: 4px;
+  }
+  .driving-actions-bar {
+    gap: 6px;
+  }
+  .drive-action-btn {
+    padding: 7px 8px;
+    font-size: 7px;
+    border-width: 2px;
+  }
   .game-hud.bottom {
     bottom: max(12px, calc(8px + env(safe-area-inset-bottom, 0px)));
     left: 10px;
     right: 10px;
   }
+  .pause-btn,
   .mute-btn,
   .orientation-btn,
   .quit-btn {
     padding: 8px 10px;
     font-size: 9px;
     border-width: 2px;
+  }
+  .best-score-label {
+    font-size: 6px;
+  }
+  .solo-results-card {
+    padding: 14px;
+  }
+  .solo-results-title {
+    font-size: 12px;
+  }
+  .solo-final-score {
+    font-size: 14px;
+  }
+  .solo-stat-item {
+    font-size: 6px;
+    padding: 6px 8px;
   }
   .controls-card {
     padding: 1.2rem;
@@ -705,12 +1326,91 @@ tr.is-disconnected {
   .rpm-bar-track {
     height: 4px;
   }
+  .nitro-meter {
+    margin-top: 3px;
+  }
+  .nitro-label {
+    font-size: 5px;
+  }
+  .surface-chip {
+    font-size: 5px;
+    padding: 1px 3px;
+  }
+  .nitro-bar-track {
+    height: 4px;
+  }
+  .driving-actions-bar {
+    gap: 6px;
+  }
+  .drive-action-btn {
+    padding: 6px 8px;
+    font-size: 7px;
+    border-width: 2px;
+  }
+  .pause-btn,
   .mute-btn,
   .orientation-btn,
   .quit-btn {
     padding: 6px 10px;
     font-size: 8px;
     border-width: 2px;
+  }
+  .best-score-label {
+    font-size: 6px;
+  }
+  .combo-hud {
+    top: 32px;
+    min-width: 150px;
+    padding: 5px 8px;
+  }
+  .combo-mult-label {
+    font-size: 8px;
+  }
+  .combo-hits-badge {
+    font-size: 6px;
+  }
+  .radar-legend {
+    top: 112px;
+    right: 12px;
+    width: 95px;
+    padding: 2px 3px;
+    font-size: 5px;
+    border-width: 1px;
+  }
+  .radar-dot {
+    width: 4px;
+    height: 4px;
+  }
+  .solo-results-card {
+    padding: 12px 16px;
+  }
+  .solo-results-title {
+    font-size: 11px;
+    margin-bottom: 6px;
+  }
+  .solo-final-score {
+    font-size: 13px;
+  }
+  .solo-stats-grid {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 5px;
+    margin-bottom: 10px;
+  }
+  .solo-stat-item {
+    font-size: 6px;
+    padding: 5px 6px;
+  }
+  .solo-title-box {
+    padding: 6px 10px;
+    margin-bottom: 8px;
+  }
+  .solo-rematch-btn {
+    font-size: 9px;
+    padding: 9px 14px;
+  }
+  .solo-menu-btn {
+    font-size: 8px;
+    padding: 8px 14px;
   }
   .controls-overlay {
     transform: scale(0.75);

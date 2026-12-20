@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import './App.css';
+import { isBetaEnv } from './config/appEnv';
 import { NameEntryView } from './components/NameEntryView/NameEntryView';
 import { MenuView } from './components/MenuView/MenuView';
 import { ScoreboardView } from './components/ScoreboardView/ScoreboardView';
@@ -11,6 +12,14 @@ import { MultiplayerService } from './services/MultiplayerService';
 type View = 'NAME_ENTRY' | 'MENU' | 'GAME' | 'SCOREBOARD' | 'MULTIPLAYER_LOBBY' | 'MULTIPLAYER_GAME';
 
 function App() {
+  const betaMode = isBetaEnv();
+
+  useEffect(() => {
+    if (betaMode) {
+      document.title = '[BETA] Atropelis Simulator';
+    }
+  }, [betaMode]);
+
   const [initialRoom, setInitialRoom] = useState<string>(() => {
     const queryParams = new URLSearchParams(window.location.search);
     return queryParams.get('room') || queryParams.get('sala') || '';
@@ -32,6 +41,7 @@ function App() {
 
   const [userName, setUserName] = useState<string>(() => LocalStorageService.getName() || '');
   const [activeMpService, setActiveMpService] = useState<MultiplayerService | null>(null);
+  const [soloRaceKey, setSoloRaceKey] = useState(0);
   const [mpRaceKey, setMpRaceKey] = useState(0);
 
   const handleNameSubmitted = (name: string) => {
@@ -47,7 +57,12 @@ function App() {
   };
 
   const handleStartGame = () => {
+    setSoloRaceKey(0);
     setCurrentView('GAME');
+  };
+
+  const handleSoloRematch = () => {
+    setSoloRaceKey((prev) => prev + 1);
   };
 
   const handleStartMultiplayer = () => {
@@ -85,6 +100,11 @@ function App() {
   return (
     <div className="app-container">
       <div className="crt-overlay"></div>
+      {betaMode && (
+        <div className="beta-env-badge" role="status" aria-label="Ambiente de Testes Beta">
+          BETA
+        </div>
+      )}
       {currentView === 'NAME_ENTRY' && (
         <NameEntryView onNameSubmitted={handleNameSubmitted} />
       )}
@@ -110,11 +130,13 @@ function App() {
       )}
       {currentView === 'GAME' && (
         <GameCanvas
-          onGameOver={(score) => {
-            LocalStorageService.saveScore(score);
+          key={soloRaceKey}
+          skipControlsOverlay={soloRaceKey > 0}
+          onGameOver={() => {
             setCurrentView('MENU');
           }}
           onBackToMenu={handleBackToMenu}
+          onRematch={handleSoloRematch}
         />
       )}
       {currentView === 'MULTIPLAYER_GAME' && (

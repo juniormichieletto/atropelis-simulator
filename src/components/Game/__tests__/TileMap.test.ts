@@ -37,6 +37,16 @@ describe('TileMap', () => {
     expect(map.isWater(550, 850)).toBe(false);
     expect(map.isWater(-10, -10)).toBe(false);
 
+    // getTileAt returns exact tile types and defaults to ROAD out of bounds
+    expect(map.getTileAt(50, 50)).toBe('SAND');
+    expect(map.getTileAt(850, 50)).toBe('ROAD');
+    expect(map.getTileAt(550, 350)).toBe('BUILDING');
+    expect(map.getTileAt(850, 150)).toBe('SIDEWALK');
+    expect(map.getTileAt(2550, 50)).toBe('GRASS');
+    expect(map.getTileAt(2350, 2150)).toBe('WATER');
+    expect(map.getTileAt(-10, 50)).toBe('ROAD');
+    expect(map.getTileAt(9999, 50)).toBe('ROAD');
+
     // Road tile (row 8, col 5 -> x=550, y=850) does not collide
     expect(map.isColliding(550, 850)).toBe(false);
     expect(map.isColliding(550, 850, 15)).toBe(false);

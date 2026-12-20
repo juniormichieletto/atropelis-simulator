@@ -243,4 +243,334 @@ describe('Entity & EntityManager', () => {
     expect(car.color).toBe('#123456');
     expect(car.palette.body).toBe('#123456');
   });
+
+  it('interpolates network-mirrored NPCs smoothly and preserves active ragdoll hit physics', () => {
+    const npc = new Entity(100, 100, 'CAR');
+    npc.angle = 0;
+    npc.setNetworkTarget(200, 140, 0, Math.PI / 2, 120, false);
+
+    // One small frame must move smoothly toward target without snapping
+    npc.update(0.05);
+    expect(npc.x).toBeGreaterThan(100);
+    expect(npc.x).toBeLessThan(200);
+    expect(npc.y).toBeGreaterThan(100);
+    expect(npc.y).toBeLessThan(140);
+    expect(npc.angle).toBeGreaterThan(0);
+    expect(npc.angle).toBeLessThan(Math.PI / 2);
+
+    // Local ragdoll hit must not be overwritten back to false by stale network state
+    npc.triggerHit(100, 100, 0, 250);
+    expect(npc.isHit).toBe(true);
+    npc.setNetworkTarget(210, 140, 0, Math.PI / 2, 120, false);
+    expect(npc.isHit).toBe(true);
+  });
+
+  it('spawns multiplayer rush waves with unique IDs while avoiding player proximity', () => {
+    const manager = new EntityManager();
+    const map = new TileMap();
+    manager.initMultiplayer(6, map);
+    const initialIds = new Set(manager.entities.map((e) => e.id));
+    expect(initialIds.size).toBe(6);
+
+    const avoid = [{ x: 1000, y: 1000 }];
+    const spawnedCount = manager.spawnRushWave(8, map, avoid, 280);
+    expect(spawnedCount).toBe(8);
+    expect(manager.entities.length).toBe(14);
+
+    const allIds = new Set(manager.entities.map((e) => e.id));
+    expect(allIds.size).toBe(14);
+
+    for (const e of manager.entities) {
+      if (!initialIds.has(e.id)) {
+        expect(Math.hypot(e.x - avoid[0].x, e.y - avoid[0].y)).toBeGreaterThanOrEqual(280);
+      }
+    }
+  });
+});
+
+describe('Part 6: Golden VIP and reactive AI', () => {
+  const openMap = {
+    rows: 30,
+    cols: 30,
+    tileSize: 100,
+    isColliding: () => false,
+    isWater: () => false,
+  };
+
+  it.each(['PERSON', 'BIKE', 'MOTORCYCLE', 'CAR'] as const)(
+    'promotes a %s to a Golden VIP',
+    (type) => {
+      const entity = new Entity(500, 500, type);
+      const originalPalette = entity.palette;
+      const originalSpeed = entity.speed;
+      expect(entity.isGoldenVip).toBe(false);
+
+      entity.makeGoldenVip();
+
+      expect(entity.isGoldenVip).toBe(true);
+      expect(entity.points).toBe(15);
+      expect(entity.color).toBe('#ffbe0b');
+      expect(entity.speed).toBe(Math.max(originalSpeed, 125));
+      if (type === 'CAR') {
+        expect(entity.palette).toEqual({
+          body: '#ffbe0b',
+          bodyDark: '#d97706',
+          cabin: '#fef08a',
+          accent: '#ffffff',
+        });
+      } else {
+        expect(entity.palette).toBe(originalPalette);
+      }
+    }
+  );
+
+  it('renders a pulsing golden halo and star only while a VIP is unhit', () => {
+    const entity = new Entity(500, 500, 'MOTORCYCLE');
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    const ellipse = vi.spyOn(ctx, 'ellipse');
+    const fillText = vi.spyOn(ctx, 'fillText').mockImplementation(() => {
+      expect(ctx.fillStyle).toBe('#ffbe0b');
+      expect(ctx.textAlign).toBe('center');
+    });
+    const stroke = vi.spyOn(ctx, 'stroke');
+    const scale = 2 * ENTITY_SCALE;
+
+    entity.draw3D(ctx, 300, 400, 2, 0);
+    expect(fillText).not.toHaveBeenCalled();
+
+    entity.makeGoldenVip();
+    for (const phase of [0, Math.PI / 2.8]) {
+      ellipse.mockClear();
+      fillText.mockClear();
+      stroke.mockClear();
+      entity.walkPhase = phase;
+      entity.draw3D(ctx, 300, 400, 2, 0);
+      const pulse = 1 + Math.sin(phase * 1.4) * 0.16;
+      expect(ellipse).toHaveBeenCalledWith(
+        300, 400, 4.4 * scale * pulse, 1.4 * scale * pulse, 0, 0, Math.PI * 2
+      );
+      expect(stroke).toHaveBeenCalled();
+      expect(ellipse.mock.invocationCallOrder[0]).toBeLessThan(stroke.mock.invocationCallOrder[0]);
+      expect(fillText).toHaveBeenCalledWith(
+        '★', 300, 400 - 9.2 * scale - Math.sin(phase * 1.2) * 0.5 * scale
+      );
+    }
+
+    fillText.mockClear();
+    entity.triggerHit(400, 500, 0, 200);
+    entity.draw3D(ctx, 300, 400, 2, 0);
+    expect(fillText).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { angle: 0, playerY: 400, turn: 0.24 },
+    { angle: 0, playerY: 600, turn: -0.24 },
+    { angle: Math.PI * 2, playerY: 400, turn: 0.24 },
+    { angle: -Math.PI * 2, playerY: 600, turn: -0.24 },
+  ])('steers a pedestrian away from a fast nearby player ($angle, $playerY)', ({ angle, playerY, turn }) => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    try {
+      const entity = new Entity(500, 500, 'PERSON');
+      entity.angle = angle;
+      const baseSpeed = entity.speed;
+      entity.update(0.1, openMap, { x: 500, y: playerY, speed: 200 });
+
+      expect(entity.angle).toBeCloseTo(angle + turn);
+      expect(Math.hypot(entity.x - 500, entity.y - 500)).toBeCloseTo(baseSpeed * 1.35 * 0.1);
+      expect(Math.abs(entity.y - playerY)).toBeGreaterThan(100);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it.each([
+    { type: 'BIKE', vip: false, multiplier: 1.18 },
+    { type: 'MOTORCYCLE', vip: false, multiplier: 1.18 },
+    { type: 'BIKE', vip: true, multiplier: 1.28 },
+    { type: 'MOTORCYCLE', vip: true, multiplier: 1.28 },
+    { type: 'PERSON', vip: true, multiplier: 1.28 },
+    { type: 'CAR', vip: false, multiplier: 1 },
+  ] as const)('moves $type (VIP=$vip) at $multiplier times base speed', ({ type, vip, multiplier }) => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    try {
+      const entity = new Entity(500, 500, type);
+      if (vip) entity.makeGoldenVip();
+      entity.angle = 0;
+      const baseSpeed = entity.speed;
+      entity.update(0.1, openMap, { x: 400, y: 500, speed: -200 });
+
+      expect(entity.x).toBeCloseTo(500 + baseSpeed * multiplier * 0.1);
+      expect(entity.y).toBeCloseTo(500);
+      expect(entity.angle).toBe(0);
+      expect(entity.speed).toBe(baseSpeed);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it.each([
+    { x: 500, y: 400, speed: 120 },
+    { x: 500, y: 400, speed: 0 },
+    { x: 500, y: 400, speed: -120 },
+    { x: 500, y: 290, speed: 200 },
+    { x: 500, y: 200, speed: 200 },
+    { x: 500, y: 499, speed: 200 },
+    { x: 500, y: 500, speed: 200 },
+  ])('does not react outside the speed and distance thresholds (%j)', (player) => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    try {
+      for (const type of ['PERSON', 'BIKE', 'MOTORCYCLE', 'CAR'] as const) {
+        const entity = new Entity(500, 500, type);
+        entity.angle = 0;
+        entity.update(0.1, openMap, player);
+        expect(entity.x).toBeCloseTo(500 + entity.speed * 0.1);
+        expect(entity.y).toBe(500);
+        expect(entity.angle).toBe(0);
+      }
+    } finally {
+      random.mockRestore();
+    }
+  });
+});
+
+describe('Part 6: EntityManager pacing and zone spawns', () => {
+  const openMap = {
+    rows: 30,
+    cols: 30,
+    tileSize: 100,
+    isColliding: () => false,
+    isWater: () => false,
+  };
+
+  it.each([true, false])('updates all acts with allowRespawn=%s', (allowRespawn) => {
+    const manager = new EntityManager();
+    manager.allowRespawn = allowRespawn;
+    manager.maxEntities = 12;
+    for (const [timeLeft, id, target] of [[60, 1, 55], [40, 2, 65], [15, 3, 78]]) {
+      const act = manager.setMatchTimeLeft(timeLeft);
+      expect(manager.currentAct).toBe(act);
+      expect(act.id).toBe(id);
+      expect(act.targetMaxEntities).toBe(target);
+      expect(manager.maxEntities).toBe(allowRespawn ? target : 12);
+    }
+  });
+
+  it('retries blocked tiles and spawns a Golden VIP motorcycle ahead of the player', () => {
+    const manager = new EntityManager();
+    const map = {
+      ...openMap,
+      isColliding: vi.fn().mockReturnValueOnce(true).mockReturnValue(false),
+      isWater: vi.fn().mockReturnValueOnce(true).mockReturnValue(false),
+    };
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    try {
+      const vip = manager.spawnGoldenVip(500, 500, map, Math.PI / 2);
+      expect(vip).toMatchObject({
+        type: 'MOTORCYCLE', isGoldenVip: true, points: 15, color: '#ffbe0b',
+        x: 500, y: 880,
+      });
+      expect(manager.entities).toEqual([vip]);
+      expect(map.isColliding).toHaveBeenCalledTimes(3);
+      expect(map.isWater).toHaveBeenCalledTimes(2);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it.each([true, false])('returns null after 25 blocked VIP attempts (building=%s)', (building) => {
+    const manager = new EntityManager();
+    const map = {
+      ...openMap,
+      isColliding: vi.fn().mockReturnValue(building),
+      isWater: vi.fn().mockReturnValue(!building),
+    };
+    expect(manager.spawnGoldenVip(500, 500, map)).toBeNull();
+    expect(manager.entities).toEqual([]);
+    expect(map.isColliding).toHaveBeenCalledTimes(25);
+  });
+
+  it('spawns a VIP without a map and clamps its position to default bounds', () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    try {
+      const manager = new EntityManager();
+      expect(manager.spawnGoldenVip(2950, 20)).toMatchObject({
+        type: 'MOTORCYCLE', isGoldenVip: true, x: 2920, y: 80,
+      });
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it.each([
+    { tile: 'ROAD', rand: 0.1, type: 'CAR', speed: 130 },
+    { tile: 'SIDEWALK', rand: 0.1, type: 'PERSON', speed: 35 },
+    { tile: 'GRASS', rand: 0.7, type: 'BIKE', speed: 70 },
+    { tile: 'SAND', rand: 0.95, type: 'MOTORCYCLE', speed: 115 },
+  ] as const)('spawns $type based on $tile and applies act speed', ({ tile, rand, type, speed }) => {
+    const manager = new EntityManager();
+    manager.setMatchTimeLeft(15);
+    const map = { ...openMap, getTileAt: vi.fn().mockReturnValue(tile) };
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
+      .mockReturnValueOnce(0.5)
+      .mockReturnValueOnce(0.5)
+      .mockReturnValueOnce(0.5)
+      .mockReturnValueOnce(rand);
+    try {
+      manager.spawnEntity(500, 500, map);
+      expect(manager.entities).toHaveLength(1);
+      const entity = manager.entities[0];
+      expect(map.getTileAt).toHaveBeenCalledExactlyOnceWith(entity.x, entity.y);
+      expect(entity.type).toBe(type);
+      expect(entity.speed).toBeCloseTo(speed * 1.18);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it('forwards the player speed to entity reactive AI during manager updates', () => {
+    const manager = new EntityManager();
+    manager.allowRespawn = false;
+    const entity = new Entity(500, 500, 'MOTORCYCLE');
+    entity.angle = 0;
+    manager.entities.push(entity);
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    try {
+      manager.update(0.1, 400, 500, openMap, 0, 200);
+      expect(entity.x).toBeCloseTo(500 + 115 * 1.18 * 0.1);
+      expect(entity.y).toBe(500);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it('does not spawn or query zone weights when every candidate is blocked', () => {
+    const manager = new EntityManager();
+    const map = {
+      ...openMap,
+      isColliding: vi.fn().mockReturnValue(true),
+      getTileAt: vi.fn().mockReturnValue('ROAD'),
+    };
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    try {
+      manager.spawnEntity(500, 500, map);
+      expect(manager.entities).toEqual([]);
+      expect(map.getTileAt).not.toHaveBeenCalled();
+      expect(map.isColliding).toHaveBeenCalledTimes(16);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it.each([openMap, undefined])('uses fallback weights without a tile lookup (%j)', (map) => {
+    const manager = new EntityManager();
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.1);
+    try {
+      manager.spawnEntity(500, 500, map);
+      expect(manager.entities).toHaveLength(1);
+      expect(manager.entities[0].type).toBe('CAR');
+      expect(manager.entities[0].speed).toBeCloseTo(130 * 0.92);
+    } finally {
+      random.mockRestore();
+    }
+  });
 });

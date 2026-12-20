@@ -11,6 +11,8 @@ describe('App & GameCanvas Integration', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
+    document.title = 'atropelis-simulator';
     vi.useRealTimers();
   });
 
@@ -48,7 +50,7 @@ describe('App & GameCanvas Integration', () => {
     fireEvent.click(screen.getByRole('button', { name: /START NEW GAME/i }));
     expect(screen.getByText(/TOP GEAR 3000 MODE/i)).toBeInTheDocument();
 
-    // Dismiss controls overlay via keyboard key
+    // Dismiss controls overlay via keyboard key -> starts 3-2-1-GO! launch countdown
     fireEvent.keyDown(window, { code: 'KeyW', key: 'w' });
 
     // Simulate mouse & touch steering interactions on canvas
@@ -60,24 +62,44 @@ describe('App & GameCanvas Integration', () => {
     fireEvent.touchMove(window, { touches: [{ clientX: 900, clientY: 300 }] });
     fireEvent.touchEnd(window);
 
-    // Step the requestAnimationFrame game loop (update + draw)
+    // Step the requestAnimationFrame game loop past the 1.8s countdown (update + draw)
     act(() => {
-      if (rafCallback) rafCallback(1000);
-      if (rafCallback) rafCallback(1050);
-      if (rafCallback) rafCallback(1100);
+      if (rafCallback) {
+        let t = 1000;
+        rafCallback(t);
+        for (let i = 0; i < 20; i++) {
+          t += 100;
+          rafCallback(t);
+        }
+      }
     });
 
-    // Advance 60-second game timer to trigger automatic Game Over
+    // Advance 60-second game timer to trigger Solo Results screen
     act(() => {
       vi.advanceTimersByTime(60000);
     });
 
-    // Returns to MenuView after timer expires
+    // Solo Results overlay appears with JOGAR NOVAMENTE and VOLTAR AO MENU
+    expect(screen.getByText('FIM DA CORRIDA!')).toBeInTheDocument();
+
+    // Clicking JOGAR NOVAMENTE restarts directly on countdown (skipping controls overlay)
+    fireEvent.click(screen.getByRole('button', { name: /JOGAR NOVAMENTE/i }));
+    expect(screen.queryByText('TOP GEAR 3000 MODE')).not.toBeInTheDocument();
+    expect(screen.getByText('3')).toBeInTheDocument();
+
+    // Pause manually and return to Main Menu
+    fireEvent.keyDown(window, { code: 'Escape', key: 'Escape' });
+    expect(screen.getByText('JOGO PAUSADO')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'VOLTAR AO MENU' }));
     expect(screen.getByText(/START NEW GAME/i)).toBeInTheDocument();
   });
 
   it('pauses the game loop, countdown timer, and music when the tab becomes hidden and resumes on return', () => {
-    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1);
+    let rafCallback: FrameRequestCallback | null = null;
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb: FrameRequestCallback) => {
+      rafCallback = cb;
+      return 1;
+    });
     const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
     const pauseAudioSpy = vi.spyOn(soundService, 'pauseBackgroundMusic');
     const resumeAudioSpy = vi.spyOn(soundService, 'resumeBackgroundMusic');
@@ -86,6 +108,19 @@ describe('App & GameCanvas Integration', () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: /START NEW GAME/i }));
     expect(screen.getByText(/TIME: 1:00/i)).toBeInTheDocument();
+
+    // Dismiss controls overlay and step past 1.8s launch countdown
+    fireEvent.keyDown(window, { code: 'KeyW', key: 'w' });
+    act(() => {
+      if (rafCallback) {
+        let t = 1000;
+        rafCallback(t);
+        for (let i = 0; i < 20; i++) {
+          t += 100;
+          rafCallback(t);
+        }
+      }
+    });
 
     try {
       // Switch away from tab (document.hidden = true)
@@ -157,5 +192,17 @@ describe('App & GameCanvas Integration', () => {
     fireEvent.change(screen.getByPlaceholderText(/PILOT NAME/i), { target: { value: 'NEW_ACE' } });
     fireEvent.click(screen.getByRole('button', { name: /ENGAGE/i }));
     expect(screen.getByText(/START NEW GAME/i)).toBeInTheDocument();
+  });
+
+  it('hides the BETA badge in production and displays it with updated title in beta mode', () => {
+    const { unmount } = render(<App />);
+    expect(screen.queryByRole('status', { name: /Ambiente de Testes Beta/i })).not.toBeInTheDocument();
+    expect(document.title).not.toContain('[BETA]');
+    unmount();
+
+    vi.stubEnv('VITE_APP_ENV', 'beta');
+    render(<App />);
+    expect(screen.getByRole('status', { name: /Ambiente de Testes Beta/i })).toHaveTextContent('BETA');
+    expect(document.title).toBe('[BETA] Atropelis Simulator');
   });
 });

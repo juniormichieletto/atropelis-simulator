@@ -1,9 +1,13 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { LocalStorageService } from '../LocalStorageService';
 
 describe('LocalStorageService', () => {
   beforeEach(() => {
     localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   it('saves and retrieves pilot name', () => {
@@ -62,5 +66,49 @@ describe('LocalStorageService', () => {
     // Corrupted JSON in multiplayer storage
     localStorage.setItem('atropelis_mp_scores', 'bad-data');
     expect(LocalStorageService.getMultiplayerScores()).toEqual([]);
+  });
+
+  it('isolates beta localStorage keys from production keys when VITE_APP_ENV is beta', () => {
+    LocalStorageService.saveName('PROD_PILOT');
+    LocalStorageService.saveScore(100);
+    LocalStorageService.saveMultiplayerScore(90, 1, 2);
+
+    vi.stubEnv('VITE_APP_ENV', 'beta');
+
+    expect(LocalStorageService.getName()).toBeNull();
+    expect(LocalStorageService.getScores()).toEqual([]);
+    expect(LocalStorageService.getMultiplayerScores()).toEqual([]);
+
+    LocalStorageService.saveName('BETA_PILOT');
+    LocalStorageService.saveScore(55);
+    LocalStorageService.saveMultiplayerScore(40, 2, 3);
+
+    expect(localStorage.getItem('atropelis_beta_user_name')).toBe('BETA_PILOT');
+    expect(localStorage.getItem('atropelis_beta_scores')).not.toBeNull();
+    expect(localStorage.getItem('atropelis_beta_mp_scores')).not.toBeNull();
+
+    // Production keys remain untouched
+    expect(localStorage.getItem('atropelis_user_name')).toBe('PROD_PILOT');
+    vi.unstubAllEnvs();
+    expect(LocalStorageService.getScores()[0].points).toBe(100);
+    expect(LocalStorageService.getMultiplayerScores()[0].points).toBe(90);
+  });
+
+  it('returns the highest solo score via getBestSoloScore and respects beta isolation', () => {
+    expect(LocalStorageService.getBestSoloScore()).toBeNull();
+
+    LocalStorageService.saveName('ACE');
+    LocalStorageService.saveScore(-10);
+    expect(LocalStorageService.getBestSoloScore()).toBe(-10);
+
+    LocalStorageService.saveScore(12);
+    LocalStorageService.saveScore(88);
+    LocalStorageService.saveScore(34);
+    expect(LocalStorageService.getBestSoloScore()).toBe(88);
+
+    vi.stubEnv('VITE_APP_ENV', 'beta');
+    expect(LocalStorageService.getBestSoloScore()).toBeNull();
+    LocalStorageService.saveScore(25);
+    expect(LocalStorageService.getBestSoloScore()).toBe(25);
   });
 });

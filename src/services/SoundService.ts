@@ -1,3 +1,6 @@
+import { getStoragePrefix } from '../config/appEnv';
+import { getComboPitchFactor } from '../components/Game/ComboSystem';
+
 class SoundService {
   private audioCtx: AudioContext | null = null;
   private musicInterval: number | null = null;
@@ -6,6 +9,16 @@ class SoundService {
   private muted = false;
   private noiseBuffer: AudioBuffer | null = null;
 
+  // Lookahead Web Audio scheduler & dynamic BPM state
+  private nextNoteTime = 0;
+  private musicStep = 0;
+  private baseBpm = 126;
+  private currentBpm = 126;
+  private targetBpm = 126;
+  private highIntensity = false;
+  private readonly schedulerIntervalMs = 25;
+  private readonly lookaheadSec = 0.12;
+
   // Continuous multi-harmonic car engine sound nodes
   private engineOsc1: OscillatorNode | null = null; // Primary firing fundamental (sawtooth)
   private engineOsc2: OscillatorNode | null = null; // Cylinder harmonic growl (1.5x sawtooth)
@@ -13,9 +26,13 @@ class SoundService {
   private engineFilter: BiquadFilterNode | null = null;
   private engineGain: GainNode | null = null;
 
+  private getMuteStorageKey(): string {
+    return `${getStoragePrefix()}muted`;
+  }
+
   constructor() {
     try {
-      this.muted = localStorage.getItem('atropelis_muted') === 'true';
+      this.muted = localStorage.getItem(this.getMuteStorageKey()) === 'true';
     } catch {
       this.muted = false;
     }
@@ -28,7 +45,7 @@ class SoundService {
   setMuted(muted: boolean): void {
     this.muted = muted;
     try {
-      localStorage.setItem('atropelis_muted', muted ? 'true' : 'false');
+      localStorage.setItem(this.getMuteStorageKey(), muted ? 'true' : 'false');
     } catch {
       // Ignore storage errors
     }
@@ -88,12 +105,212 @@ class SoundService {
     osc.stop(now + 0.11);
   }
 
-  playHitSound(type: 'PERSON' | 'BIKE' | 'MOTORCYCLE' | 'CAR' | 'WALL') {
+  playCountdownBeep(isGo: boolean = false) {
+    if (this.muted) return;
+    this.init();
+    if (!this.audioCtx) return;
+    const now = this.audioCtx.currentTime;
+
+    if (!isGo) {
+      const osc = this.audioCtx.createOscillator();
+      const gain = this.audioCtx.createGain();
+      osc.type = 'triangle';
+      osc.connect(gain);
+      gain.connect(this.audioCtx.destination);
+      osc.frequency.setValueAtTime(523.25, now); // C5
+      gain.gain.setValueAtTime(0.16, now);
+      gain.gain.exponentialRampToValueAtTime(0.005, now + 0.11);
+      osc.start(now);
+      osc.stop(now + 0.11);
+      return;
+    }
+
+    (['square', 'triangle'] as OscillatorType[]).forEach((type) => {
+      if (!this.audioCtx) return;
+      const osc = this.audioCtx.createOscillator();
+      const gain = this.audioCtx.createGain();
+      osc.type = type;
+      osc.connect(gain);
+      gain.connect(this.audioCtx.destination);
+      osc.frequency.setValueAtTime(783.99, now); // G5
+      osc.frequency.setValueAtTime(1046.5, now + 0.07); // C6
+      gain.gain.setValueAtTime(type === 'square' ? 0.09 : 0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.005, now + 0.26);
+      osc.start(now);
+      osc.stop(now + 0.26);
+    });
+  }
+
+  playTurboStartSound() {
+    if (this.muted) return;
+    this.init();
+    if (!this.audioCtx) return;
+    const now = this.audioCtx.currentTime;
+
+    const osc = this.audioCtx.createOscillator();
+    const filter = this.audioCtx.createBiquadFilter();
+    const gain = this.audioCtx.createGain();
+
+    osc.type = 'sawtooth';
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(900, now);
+    filter.Q.value = 1.8;
+
+    osc.frequency.setValueAtTime(180, now);
+    osc.frequency.exponentialRampToValueAtTime(640, now + 0.28);
+
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.005, now + 0.28);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.audioCtx.destination);
+
+    osc.start(now);
+    osc.stop(now + 0.28);
+
+    this.playNoiseBurst(now, 0.22, 1800, 0.22, 'bandpass', 1.4);
+  }
+
+  playNewRecordSound() {
+    if (this.muted) return;
+    this.init();
+    if (!this.audioCtx) return;
+    const now = this.audioCtx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+
+    notes.forEach((freq, idx) => {
+      if (!this.audioCtx) return;
+      const osc = this.audioCtx.createOscillator();
+      const gain = this.audioCtx.createGain();
+      const t = now + idx * 0.055;
+      osc.type = 'triangle';
+      osc.connect(gain);
+      gain.connect(this.audioCtx.destination);
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.14, t);
+      gain.gain.exponentialRampToValueAtTime(0.005, t + 0.18);
+      osc.start(t);
+      osc.stop(t + 0.18);
+    });
+  }
+
+  playComboBreakSound() {
+    if (this.muted) return;
+    this.init();
+    if (!this.audioCtx) return;
+    const now = this.audioCtx.currentTime;
+
+    const filter = this.audioCtx.createBiquadFilter();
+    const gain = this.audioCtx.createGain();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(900, now);
+    filter.frequency.exponentialRampToValueAtTime(180, now + 0.26);
+
+    gain.gain.setValueAtTime(0.15, now);
+    gain.gain.exponentialRampToValueAtTime(0.005, now + 0.26);
+
+    filter.connect(gain);
+    gain.connect(this.audioCtx.destination);
+
+    (['sawtooth', 'triangle'] as OscillatorType[]).forEach((type) => {
+      if (!this.audioCtx) return;
+      const osc = this.audioCtx.createOscillator();
+      osc.type = type;
+      osc.frequency.setValueAtTime(340, now);
+      osc.frequency.exponentialRampToValueAtTime(110, now + 0.26);
+      osc.connect(filter);
+      osc.start(now);
+      osc.stop(now + 0.26);
+    });
+  }
+
+  playNitroSound() {
+    if (this.muted) return;
+    this.init();
+    if (!this.audioCtx) return;
+    const now = this.audioCtx.currentTime;
+
+    const osc = this.audioCtx.createOscillator();
+    const filter = this.audioCtx.createBiquadFilter();
+    const gain = this.audioCtx.createGain();
+
+    osc.type = 'sawtooth';
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1100, now);
+    filter.Q.value = 1.6;
+
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.exponentialRampToValueAtTime(780, now + 0.32);
+
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.005, now + 0.32);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.audioCtx.destination);
+    osc.start(now);
+    osc.stop(now + 0.32);
+
+    this.playNoiseBurst(now, 0.26, 1600, 0.25, 'bandpass', 1.3);
+  }
+
+  playDriftBoostSound(tier: 1 | 2) {
+    if (this.muted) return;
+    this.init();
+    if (!this.audioCtx) return;
+    const now = this.audioCtx.currentTime;
+
+    const notes = tier === 2 ? [783.99, 1046.5, 1567.98] : [659.25, 987.77];
+    notes.forEach((freq, idx) => {
+      if (!this.audioCtx) return;
+      const osc = this.audioCtx.createOscillator();
+      const gain = this.audioCtx.createGain();
+      const t = now + idx * 0.04;
+      osc.type = idx % 2 === 0 ? 'triangle' : 'sine';
+      osc.connect(gain);
+      gain.connect(this.audioCtx.destination);
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(tier === 2 ? 0.16 : 0.13, t);
+      gain.gain.exponentialRampToValueAtTime(0.005, t + 0.2);
+      osc.start(t);
+      osc.stop(t + 0.2);
+    });
+
+    if (tier === 2) {
+      this.playNoiseBurst(now, 0.22, 1900, 0.22, 'bandpass', 1.4);
+    }
+  }
+
+  playNearMissSound() {
+    if (this.muted) return;
+    this.init();
+    if (!this.audioCtx) return;
+    const now = this.audioCtx.currentTime;
+
+    this.playNoiseBurst(now, 0.15, 2400, 0.22, 'bandpass', 1.8);
+
+    const osc = this.audioCtx.createOscillator();
+    const gain = this.audioCtx.createGain();
+    osc.type = 'sine';
+    osc.connect(gain);
+    gain.connect(this.audioCtx.destination);
+    osc.frequency.setValueAtTime(1318.51, now);
+    osc.frequency.exponentialRampToValueAtTime(1760, now + 0.14);
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.005, now + 0.14);
+    osc.start(now);
+    osc.stop(now + 0.14);
+  }
+
+  playHitSound(type: 'PERSON' | 'BIKE' | 'MOTORCYCLE' | 'CAR' | 'WALL', comboCount: number = 1) {
     if (this.muted) return;
     this.init();
     if (!this.audioCtx) return;
 
     const now = this.audioCtx.currentTime;
+    const pitch = getComboPitchFactor(comboCount);
+    const clampFreq = (f: number) => Math.min(3200, f * pitch);
 
     switch (type) {
       case 'PERSON': {
@@ -106,8 +323,8 @@ class SoundService {
         osc.type = 'sine';
         osc.connect(gain);
         gain.connect(this.audioCtx.destination);
-        osc.frequency.setValueAtTime(587.33, now); // D5
-        osc.frequency.setValueAtTime(880, now + 0.045); // A5
+        osc.frequency.setValueAtTime(clampFreq(587.33), now); // D5
+        osc.frequency.setValueAtTime(clampFreq(880), now + 0.045); // A5
         gain.gain.setValueAtTime(0.15, now);
         gain.gain.exponentialRampToValueAtTime(0.005, now + 0.18);
         osc.start(now);
@@ -124,7 +341,7 @@ class SoundService {
         osc.type = 'sine';
         osc.connect(gain);
         gain.connect(this.audioCtx.destination);
-        osc.frequency.setValueAtTime(1046.5, now); // C6 bell/rim ping
+        osc.frequency.setValueAtTime(clampFreq(1046.5), now); // C6 bell/rim ping
         gain.gain.setValueAtTime(0.16, now);
         gain.gain.exponentialRampToValueAtTime(0.005, now + 0.22);
         osc.start(now);
@@ -137,7 +354,12 @@ class SoundService {
         this.playNoiseBurst(now + 0.01, 0.14, 2800, 0.24, 'highpass');
         this.playImpactThud(now, 210, 48, 0.24, 0.36);
 
-        [880, 1318.51].forEach((freq, idx) => {
+        const motoNotes =
+          comboCount >= 11
+            ? [clampFreq(880), clampFreq(1318.51), clampFreq(1760)]
+            : [clampFreq(880), clampFreq(1318.51)];
+
+        motoNotes.forEach((freq, idx) => {
           if (!this.audioCtx) return;
           const osc = this.audioCtx.createOscillator();
           const gain = this.audioCtx.createGain();
@@ -193,7 +415,13 @@ class SoundService {
    * Updates the continuous multi-harmonic sports-car engine purr, 5-speed RPM curve,
    * and exhaust filter resonance.
    */
-  updateEngineSound(speed: number, steerAmount: number = 0, isBraking: boolean = false) {
+  updateEngineSound(
+    speed: number,
+    steerAmount: number = 0,
+    isBraking: boolean = false,
+    isNitroActive: boolean = false,
+    isDrifting: boolean = false
+  ) {
     if (this.muted || !this.audioCtx || !this.isMusicPlaying) return;
 
     if (!this.engineOsc1 || !this.engineOsc2 || !this.engineOsc3 || !this.engineGain || !this.engineFilter) {
@@ -215,7 +443,7 @@ class SoundService {
 
     // Warm V6/V8 fundamental (42 Hz idle -> ~135 Hz redline), plus 5th-harmonic growl & sub-rumble
     const rpmFactor = isBraking ? Math.max(0.15, gearProgress * 0.72) : gearProgress;
-    const baseFreq = 42 + gear * 9 + rpmFactor * 48 + absSpeed * 0.05;
+    const baseFreq = (42 + gear * 9 + rpmFactor * 48 + absSpeed * 0.05) * (isNitroActive ? 1.18 : 1.0);
     const harmonicFreq = baseFreq * 1.503; // Slight detune on 5th harmonic gives authentic multi-cylinder purr
     const subFreq = baseFreq * 0.5;
 
@@ -224,10 +452,17 @@ class SoundService {
     this.engineOsc3.frequency.setTargetAtTime(subFreq, now, 0.055);
 
     // Warm lowpass exhaust resonance opens smoothly with throttle/RPM
-    const cutoff = 155 + gear * 45 + rpmFactor * 260 + Math.abs(steerAmount) * 65 - (isBraking ? 60 : 0);
+    const cutoff =
+      155 +
+      gear * 45 +
+      rpmFactor * 260 +
+      Math.abs(steerAmount) * 65 -
+      (isBraking ? 60 : 0) +
+      (isNitroActive ? 320 : 0) +
+      (isDrifting ? 160 : 0);
     this.engineFilter.frequency.setTargetAtTime(Math.max(120, cutoff), now, 0.06);
 
-    const targetGain = 0.042 + Math.min(0.052, (absSpeed / 380) * 0.052);
+    const targetGain = 0.042 + Math.min(0.052, (absSpeed / 380) * 0.052) + (isNitroActive ? 0.014 : 0);
     this.engineGain.gain.setTargetAtTime(targetGain, now, 0.06);
   }
 
@@ -299,20 +534,43 @@ class SoundService {
   }
 
   /**
-   * Starts a warm, driving Top Gear 3000 / Need for Speed inspired synthwave-rock soundtrack!
+   * Adjusts background music intensity and dynamic BPM (126 -> 146 BPM).
+   */
+  setMusicIntensity(params: {
+    speedRatio?: number;
+    isOverdrive?: boolean;
+    isFinalRush?: boolean;
+    isNitroActive?: boolean;
+  }): void {
+    const speedBoost = Math.max(0, Math.min(1, params.speedRatio ?? 0)) * 6;
+    const overdriveBoost = params.isOverdrive ? 6 : 0;
+    const rushBoost = params.isFinalRush ? 5 : 0;
+    const nitroBoost = params.isNitroActive ? 3 : 0;
+    this.targetBpm = Math.min(146, this.baseBpm + speedBoost + overdriveBoost + rushBoost + nitroBoost);
+    this.highIntensity = Boolean(params.isOverdrive || params.isFinalRush || params.isNitroActive);
+  }
+
+  getCurrentBpm(): number {
+    return Math.round(this.currentBpm);
+  }
+
+  /**
+   * Starts a warm, driving Top Gear 3000 / Need for Speed inspired synthwave-rock soundtrack
+   * driven by a Web Audio lookahead scheduler for jitter-free timing and dynamic BPM!
    */
   startBackgroundMusic() {
     this.init();
     if (!this.audioCtx || this.isMusicPlaying) return;
     this.isMusicPaused = false;
     this.isMusicPlaying = true;
+    this.currentBpm = this.baseBpm;
+    this.targetBpm = this.baseBpm;
+    this.highIntensity = false;
+    this.musicStep = 0;
+    this.nextNoteTime = this.audioCtx.currentTime;
     if (!this.muted) {
       this.startEngineNodes();
     }
-
-    let step = 0; // 16th-note step counter (128 steps = 8 bars)
-    const bpm = 126; // Driving highway synthwave / electronic-rock groove
-    const stepTime = 60 / bpm / 4; // 16th note duration in seconds
 
     // 8-bar E minor progression: Em -> Em -> C -> D -> Em -> Em -> G -> Bm
     const bassRoots = [82.41, 82.41, 65.41, 73.42, 82.41, 82.41, 98.0, 61.74];
@@ -352,21 +610,20 @@ class SoundService {
       739.99, 0, 0, 0, 587.33, 0, 493.88, 0, 440.0, 0, 392.0, 0, 369.99, 0, 0, 0,
     ];
 
-    this.musicInterval = window.setInterval(() => {
-      if (!this.audioCtx || this.muted) return;
-      const now = this.audioCtx.currentTime;
+    const scheduleStep = (stepTime: number, noteTime: number) => {
+      const step = this.musicStep;
       const bar = Math.floor(step / 16) % 8;
       const stepInBar = step % 16;
 
       // 1. Punchy electronic-rock breakbeat drums
       if (stepInBar === 0 || stepInBar === 6 || stepInBar === 10 || ((bar === 3 || bar === 7) && stepInBar === 14)) {
-        this.playKick(now);
+        this.playKick(noteTime);
       }
       if (stepInBar === 4 || stepInBar === 12) {
-        this.playSnare(now);
+        this.playSnare(noteTime);
       }
-      if (stepInBar % 2 === 0) {
-        this.playHat(now, stepInBar % 4 === 2 ? 0.028 : 0.015);
+      if (stepInBar % 2 === 0 || this.highIntensity) {
+        this.playHat(noteTime, stepInBar % 4 === 2 ? 0.028 : this.highIntensity ? 0.018 : 0.015);
       }
 
       // 2. Warm rolling synthwave bassline
@@ -374,27 +631,49 @@ class SoundService {
       if (bassStep > 0) {
         const root = bassRoots[bar];
         const bassFreq = bassStep === 2 ? root * 2 : root;
-        this.playBass(now, bassFreq, stepTime * 1.1);
+        this.playBass(noteTime, bassFreq, stepTime * 1.1);
       }
 
       // 3. Wide, soft atmospheric power-chord pad on bar starts & turnaround hits
       if (stepInBar === 0 || ((bar === 3 || bar === 7) && stepInBar === 10)) {
-        this.playPad(now, padChords[bar], stepTime * 10);
+        this.playPad(noteTime, padChords[bar], stepTime * 10);
       }
 
       // 4. Warm filtered synth lead melody
       const leadFreq = leadMelody[step];
       if (leadFreq > 0) {
-        // Hold longer when followed by rests for smooth singing sustain
         let sustainSteps = 1;
         while (sustainSteps < 4 && leadMelody[(step + sustainSteps) % 128] === 0) {
           sustainSteps++;
         }
-        this.playLead(now, leadFreq, stepTime * Math.max(1.4, sustainSteps * 0.92));
+        this.playLead(noteTime, leadFreq, stepTime * Math.max(1.4, sustainSteps * 0.92));
       }
 
-      step = (step + 1) % 128;
-    }, stepTime * 1000);
+      this.musicStep = (step + 1) % 128;
+    };
+
+    const runScheduler = () => {
+      if (!this.audioCtx || this.muted) return;
+      const now = this.audioCtx.currentTime;
+
+      // Smoothly ease current BPM toward target BPM
+      this.currentBpm += (this.targetBpm - this.currentBpm) * 0.18;
+      const stepTime = 60 / this.currentBpm / 4;
+
+      if (this.nextNoteTime < now - 0.15) {
+        this.nextNoteTime = now;
+      }
+
+      let safety = 0;
+      while (this.nextNoteTime < now + this.lookaheadSec && safety < 16) {
+        scheduleStep(stepTime, Math.max(now, this.nextNoteTime));
+        this.nextNoteTime += stepTime;
+        safety++;
+      }
+    };
+
+    runScheduler();
+    this.musicInterval = window.setInterval(runScheduler, this.schedulerIntervalMs);
   }
 
   private stopMusicLoop() {
@@ -409,6 +688,9 @@ class SoundService {
   stopBackgroundMusic() {
     this.stopMusicLoop();
     this.isMusicPaused = false;
+    this.currentBpm = this.baseBpm;
+    this.targetBpm = this.baseBpm;
+    this.highIntensity = false;
   }
 
   /**

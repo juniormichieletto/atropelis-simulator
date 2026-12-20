@@ -268,4 +268,119 @@ describe('RemotePlayerManager', () => {
     expect(player.color).toBe('#00e5ff');
     expect(player.entity.palette.body).toBe('#00e5ff');
   });
+
+  it('allows active remote player scores to decrease on -5 penalties while preserving frozen score on zero-score reconnect', () => {
+    const manager = new RemotePlayerManager();
+    manager.updateFromNetwork({
+      id: 'p_drop',
+      name: 'Penalized',
+      color: '#ffbe0b',
+      x: 100,
+      y: 100,
+      angle: 0,
+      speed: 100,
+      steerVisual: 0,
+      isBraking: false,
+      score: 30,
+      timestamp: Date.now(),
+    });
+
+    // Active player hits a traffic car (-5): score MUST decrease to 25
+    manager.updateFromNetwork({
+      id: 'p_drop',
+      name: 'Penalized',
+      color: '#ffbe0b',
+      x: 120,
+      y: 100,
+      angle: 0,
+      speed: 80,
+      steerVisual: 0,
+      isBraking: false,
+      score: 25,
+      timestamp: Date.now(),
+    });
+    expect(manager.players.get('p_drop')?.score).toBe(25);
+
+    // Another penalty pushes below zero
+    manager.updateFromNetwork({
+      id: 'p_drop',
+      name: 'Penalized',
+      color: '#ffbe0b',
+      x: 140,
+      y: 100,
+      angle: 0,
+      speed: 80,
+      steerVisual: 0,
+      isBraking: false,
+      score: -5,
+      timestamp: Date.now(),
+    });
+    expect(manager.players.get('p_drop')?.score).toBe(-5);
+
+    // Disconnected player with frozen score 65 reconnecting with initial 0 keeps 65
+    manager.updateFromNetwork({
+      id: 'p_rc_old',
+      name: 'Reconnector',
+      color: '#00e5ff',
+      x: 100,
+      y: 100,
+      angle: 0,
+      speed: 80,
+      steerVisual: 0,
+      isBraking: false,
+      score: 65,
+      timestamp: Date.now(),
+    });
+    manager.markDisconnected('p_rc_old');
+    manager.updateFromNetwork({
+      id: 'p_rc_new',
+      name: 'Reconnector',
+      color: '#00e5ff',
+      x: 100,
+      y: 100,
+      angle: 0,
+      speed: 80,
+      steerVisual: 0,
+      isBraking: false,
+      score: 0,
+      timestamp: Date.now(),
+    });
+    expect(manager.players.get('p_rc_new')?.score).toBe(65);
+  });
+
+  it('supports post-hit invulnerability window, blinking drawables, and leader crown/minimap highlight', () => {
+    const manager = new RemotePlayerManager();
+    manager.updateFromNetwork({
+      id: 'p_leader',
+      name: 'King',
+      color: '#00e5ff',
+      x: 550,
+      y: 850,
+      angle: 0,
+      speed: 100,
+      steerVisual: 0,
+      isBraking: false,
+      score: 90,
+      timestamp: Date.now(),
+    });
+
+    manager.markInvulnerable('p_leader', 2.0);
+    // Collision ignored while invulnerable
+    expect(manager.checkCollisionWithPlayer(550, 850, 24)).toBeNull();
+
+    // Drawable draws crown & blinking alpha
+    const drawables = manager.getVisibleDrawables(450, 850, 0, 52, 270, 832, 1280, 'p_leader');
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d')!;
+    drawables[0].draw(ctx);
+    expect(ctx.fillText).toHaveBeenCalledWith('👑', expect.any(Number), expect.any(Number));
+
+    // Minimap draws gold leader ring (#ffbe0b)
+    manager.drawMinimap(ctx, 10, 10, 0.05, 0.05, 'p_leader');
+    expect(ctx.stroke).toHaveBeenCalled();
+
+    // Advance past invulnerability -> collides again
+    manager.update(2.1);
+    expect(manager.checkCollisionWithPlayer(550, 850, 24)?.id).toBe('p_leader');
+  });
 });

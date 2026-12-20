@@ -1,3 +1,5 @@
+import { getStoragePrefix } from '../config/appEnv';
+
 export interface ScoreEntry {
   date: string;
   name: string;
@@ -12,17 +14,17 @@ export interface MultiplayerScoreEntry {
   playersCount: number;
 }
 
-const NAME_KEY = 'atropelis_user_name';
-const SCORES_KEY = 'atropelis_scores';
-const MP_SCORES_KEY = 'atropelis_mp_scores';
+const getNameKey = () => `${getStoragePrefix()}user_name`;
+const getScoresKey = () => `${getStoragePrefix()}scores`;
+const getMpScoresKey = () => `${getStoragePrefix()}mp_scores`;
 
 export const LocalStorageService = {
   saveName(name: string): void {
-    localStorage.setItem(NAME_KEY, name);
+    localStorage.setItem(getNameKey(), name);
   },
 
   getName(): string | null {
-    return localStorage.getItem(NAME_KEY);
+    return localStorage.getItem(getNameKey());
   },
 
   saveScore(points: number): void {
@@ -38,11 +40,11 @@ export const LocalStorageService = {
     scores.sort((a, b) => b.points - a.points);
     // Keep top 100
     const topScores = scores.slice(0, 100);
-    localStorage.setItem(SCORES_KEY, JSON.stringify(topScores));
+    localStorage.setItem(getScoresKey(), JSON.stringify(topScores));
   },
 
   getScores(): ScoreEntry[] {
-    const scoresJson = localStorage.getItem(SCORES_KEY);
+    const scoresJson = localStorage.getItem(getScoresKey());
     if (!scoresJson) return [];
     try {
       return JSON.parse(scoresJson);
@@ -53,7 +55,13 @@ export const LocalStorageService = {
   },
 
   clearScores(): void {
-    localStorage.removeItem(SCORES_KEY);
+    localStorage.removeItem(getScoresKey());
+  },
+
+  getBestSoloScore(): number | null {
+    const scores = this.getScores();
+    if (scores.length === 0) return null;
+    return scores.reduce((best, entry) => Math.max(best, entry.points), -Infinity);
   },
 
   saveMultiplayerScore(points: number, rank: number = 1, playersCount: number = 1): void {
@@ -69,11 +77,11 @@ export const LocalStorageService = {
     scores.push(newEntry);
     scores.sort((a, b) => b.points - a.points);
     const topScores = scores.slice(0, 100);
-    localStorage.setItem(MP_SCORES_KEY, JSON.stringify(topScores));
+    localStorage.setItem(getMpScoresKey(), JSON.stringify(topScores));
   },
 
   getMultiplayerScores(): MultiplayerScoreEntry[] {
-    const scoresJson = localStorage.getItem(MP_SCORES_KEY);
+    const scoresJson = localStorage.getItem(getMpScoresKey());
     if (!scoresJson) return [];
     try {
       return JSON.parse(scoresJson);
@@ -84,6 +92,6 @@ export const LocalStorageService = {
   },
 
   clearMultiplayerScores(): void {
-    localStorage.removeItem(MP_SCORES_KEY);
+    localStorage.removeItem(getMpScoresKey());
   },
 };

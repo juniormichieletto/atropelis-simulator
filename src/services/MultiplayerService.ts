@@ -1,4 +1,5 @@
 import { joinRoom } from 'trystero';
+import { getMultiplayerAppId } from '../config/appEnv';
 
 export interface PlayerNetworkData {
   id: string;
@@ -97,7 +98,7 @@ export class MultiplayerService {
         this.roomId = roomId.toUpperCase().trim();
         this.isHost = isHost;
 
-        const config = { appId: 'atropelis-simulator-p2p' };
+        const config = { appId: getMultiplayerAppId() };
         this.room = joinRoom(config, this.roomId);
         this.isConnected = true;
 

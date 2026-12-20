@@ -1,4 +1,10 @@
-import type { Drawable3D } from './TileMap';
+import type { Drawable3D, TileType } from './TileMap';
+import {
+  GOLDEN_VIP_POINTS,
+  getMatchAct,
+  pickEntityTypeForTile,
+  type MatchActConfig,
+} from './PacingSystem';
 export type { Drawable3D };
 
 export type EntityType = 'PERSON' | 'BIKE' | 'MOTORCYCLE' | 'CAR';
@@ -6,9 +12,16 @@ export type EntityType = 'PERSON' | 'BIKE' | 'MOTORCYCLE' | 'CAR';
 export interface EntityTileMapBounds {
   isColliding: (x: number, y: number) => boolean;
   isWater?: (x: number, y: number) => boolean;
+  getTileAt?: (x: number, y: number) => TileType;
   rows: number;
   cols: number;
   tileSize: number;
+}
+
+export interface ReactivePlayerTarget {
+  x: number;
+  y: number;
+  speed: number;
 }
 
 function isBlockedForEntity(tileMap: EntityTileMapBounds, x: number, y: number): boolean {
@@ -65,6 +78,17 @@ export class Entity {
   hitTimer: number = 0;
   readonly maxHitDuration: number = 0.95;
 
+  // Network mirroring / interpolation state (used by multiplayer guests)
+  isNetworkMirrored: boolean = false;
+  netTargetX: number = 0;
+  netTargetY: number = 0;
+  netTargetZ: number = 0;
+  netTargetAngle: number = 0;
+
+  // Part 6: Golden VIP (+15 PTS) chase target & reactive AI flag
+  isGoldenVip: boolean = false;
+  private baseSpeed: number = 0;
+
   constructor(x: number, y: number, type: EntityType) {
     this.x = x;
     this.y = y;
@@ -106,6 +130,26 @@ export class Entity {
         this.speed = 130;
         break;
     }
+    this.baseSpeed = this.speed;
+  }
+
+  /**
+   * Promotes this entity into a rare Golden VIP (+15 PTS) chase target.
+   */
+  makeGoldenVip(): void {
+    this.isGoldenVip = true;
+    this.points = GOLDEN_VIP_POINTS;
+    this.color = '#ffbe0b';
+    this.baseSpeed = Math.max(this.baseSpeed, 125);
+    this.speed = this.baseSpeed;
+    if (this.type === 'CAR') {
+      this.palette = {
+        body: '#ffbe0b',
+        bodyDark: '#d97706',
+        cabin: '#fef08a',
+        accent: '#ffffff',
+      };
+    }
   }
 
   /**
@@ -125,6 +169,18 @@ export class Entity {
         cabin: '#191d24',
         accent: '#00e5ff',
       };
+    }
+  }
+
+  setNetworkTarget(x: number, y: number, z: number, angle: number, speed: number, isHit: boolean) {
+    this.isNetworkMirrored = true;
+    this.netTargetX = x;
+    this.netTargetY = y;
+    this.netTargetZ = z;
+    this.netTargetAngle = angle;
+    this.speed = speed;
+    if (!this.isHit) {
+      this.isHit = isHit;
     }
   }
 
@@ -163,7 +219,8 @@ export class Entity {
 
   update(
     dt: number,
-    tileMap?: EntityTileMapBounds
+    tileMap?: EntityTileMapBounds,
+    playerTarget?: ReactivePlayerTarget
   ) {
     if (this.isHit) {
       this.hitTimer += dt;
@@ -189,12 +246,48 @@ export class Entity {
       return;
     }
 
+    if (this.isNetworkMirrored) {
+      const lerp = Math.min(1, dt * 14);
+      this.x += (this.netTargetX - this.x) * lerp;
+      this.y += (this.netTargetY - this.y) * lerp;
+      this.z += (this.netTargetZ - this.z) * lerp;
+      let angleDiff = this.netTargetAngle - this.angle;
+      while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+      while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+      this.angle += angleDiff * lerp;
+      this.walkPhase += dt * 10;
+      return;
+    }
+
+    // Reactive AI when a fast-moving player closes in (< 210px)
+    let activeSpeed = this.speed;
+    if (playerTarget && Math.abs(playerTarget.speed) > 120 && this.type !== 'CAR') {
+      const dx = this.x - playerTarget.x;
+      const dy = this.y - playerTarget.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 1 && dist < 210) {
+        const fleeAngle = Math.atan2(dy, dx);
+        if (this.type === 'PERSON') {
+          let diff = fleeAngle - this.angle;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          this.angle += Math.sign(diff) * Math.min(Math.abs(diff), dt * 2.4);
+          activeSpeed = this.baseSpeed * (this.isGoldenVip ? 1.28 : 1.35);
+        } else {
+          activeSpeed = Math.min(
+            this.isGoldenVip ? 185 : 165,
+            this.baseSpeed * (this.isGoldenVip ? 1.28 : 1.18)
+          );
+        }
+      }
+    }
+
     const oldX = this.x;
     const oldY = this.y;
 
     // Simple movement along angle
-    this.x += Math.cos(this.angle) * this.speed * dt;
-    this.y += Math.sin(this.angle) * this.speed * dt;
+    this.x += Math.cos(this.angle) * activeSpeed * dt;
+    this.y += Math.sin(this.angle) * activeSpeed * dt;
 
     // Boundary Check - Despawn if out of map
     if (tileMap) {
@@ -332,6 +425,23 @@ export class Entity {
 
     ctx.save();
     ctx.globalAlpha = alpha;
+
+    // Golden VIP pulsing halo & overhead star beacon
+    if (this.isGoldenVip && !this.isHit) {
+      const pulse = 1 + Math.sin(this.walkPhase * 1.4) * 0.16;
+      ctx.save();
+      ctx.strokeStyle = '#ffbe0b';
+      ctx.lineWidth = Math.max(1.5, 0.55 * s);
+      ctx.beginPath();
+      ctx.ellipse(screenX, screenY, 4.4 * s * pulse, 1.4 * s * pulse, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffbe0b';
+      ctx.font = `bold ${Math.max(10, Math.round(3.2 * s))}px monospace`;
+      ctx.textAlign = 'center';
+      ctx.fillText('★', screenX, screenY - 9.2 * s - Math.sin(this.walkPhase * 1.2) * 0.5 * s);
+      ctx.restore();
+    }
 
     if (this.type === 'PERSON') {
       const spriteW = 2.8 * s;
@@ -1187,6 +1297,46 @@ export class EntityManager {
   maxEntities: number = 65;
   spawnRange: number = 950; // Relative to player
   allowRespawn: boolean = true; // Disabled in multiplayer: obstacles only decrease on hits
+  currentAct: MatchActConfig = getMatchAct(60);
+  private nextMpEntityId: number = 1;
+
+  /**
+   * Updates 3-act match pacing (target entity density & speed scaling) in Solo mode.
+   */
+  setMatchTimeLeft(timeLeft: number): MatchActConfig {
+    this.currentAct = getMatchAct(timeLeft);
+    if (this.allowRespawn) {
+      this.maxEntities = this.currentAct.targetMaxEntities;
+    }
+    return this.currentAct;
+  }
+
+  /**
+   * Spawns a rare Golden VIP (+15 PTS) motorcycle ahead of the player.
+   */
+  spawnGoldenVip(
+    playerX: number,
+    playerY: number,
+    tileMap?: EntityTileMapBounds,
+    playerAngle: number = 0
+  ): Entity | null {
+    const mapW = tileMap ? tileMap.cols * tileMap.tileSize : 3000;
+    const mapH = tileMap ? tileMap.rows * tileMap.tileSize : 2500;
+
+    for (let attempt = 0; attempt < 25; attempt++) {
+      const angle = playerAngle + (Math.random() - 0.5) * 0.85;
+      const dist = 260 + Math.random() * 240;
+      const x = Math.max(80, Math.min(mapW - 80, playerX + Math.cos(angle) * dist));
+      const y = Math.max(80, Math.min(mapH - 80, playerY + Math.sin(angle) * dist));
+      if (tileMap && isBlockedForEntity(tileMap, x, y)) continue;
+
+      const vip = new Entity(x, y, 'MOTORCYCLE');
+      vip.makeGoldenVip();
+      this.entities.push(vip);
+      return vip;
+    }
+    return null;
+  }
 
   /**
    * Initializes a finite population of obstacles scattered across the map for multiplayer mode.
@@ -1221,6 +1371,50 @@ export class EntityManager {
       this.entities.push(entity);
       created++;
     }
+    this.nextMpEntityId = created + 1;
+  }
+
+  /**
+   * Spawns a targeted rush wave of entities during multiplayer matches without enabling auto-respawn.
+   */
+  spawnRushWave(
+    count: number,
+    tileMap?: EntityTileMapBounds,
+    avoidPoints: Array<{ x: number; y: number }> = [],
+    minDistFromPlayers: number = 280
+  ): number {
+    const mapW = tileMap ? tileMap.cols * tileMap.tileSize : 3000;
+    const mapH = tileMap ? tileMap.rows * tileMap.tileSize : 2500;
+    const types: EntityType[] = ['PERSON', 'BIKE', 'BIKE', 'MOTORCYCLE', 'MOTORCYCLE', 'CAR'];
+
+    let created = 0;
+    let attempts = 0;
+    const maxAttempts = Math.max(1, count) * 30;
+
+    while (created < count && attempts < maxAttempts) {
+      attempts++;
+      const x = 360 + Math.random() * Math.max(100, mapW - 720);
+      const y = 360 + Math.random() * Math.max(100, mapH - 720);
+
+      if (tileMap && isBlockedForEntity(tileMap, x, y)) {
+        continue;
+      }
+
+      const tooClose = avoidPoints.some(
+        (pt) => Math.hypot(x - pt.x, y - pt.y) < minDistFromPlayers
+      );
+      if (tooClose) {
+        continue;
+      }
+
+      const type = types[created % types.length];
+      const entity = new Entity(x, y, type);
+      entity.id = this.nextMpEntityId++;
+      this.entities.push(entity);
+      created++;
+    }
+
+    return created;
   }
 
   update(
@@ -1228,7 +1422,8 @@ export class EntityManager {
     playerX: number,
     playerY: number,
     tileMap?: EntityTileMapBounds,
-    playerAngle: number = 0
+    playerAngle: number = 0,
+    playerSpeed: number = 0
   ) {
     if (this.allowRespawn) {
       // Solo mode: Remove far away or dead entities, then continuously respawn up to maxEntities
@@ -1249,7 +1444,8 @@ export class EntityManager {
       this.entities = this.entities.filter(e => e.isAlive);
     }
 
-    this.entities.forEach(e => e.update(dt, tileMap));
+    const playerTarget: ReactivePlayerTarget = { x: playerX, y: playerY, speed: playerSpeed };
+    this.entities.forEach(e => e.update(dt, tileMap, playerTarget));
   }
 
   spawnEntity(
@@ -1282,9 +1478,11 @@ export class EntityManager {
 
     if (tileMap && isBlockedForEntity(tileMap, x, y)) return;
 
-    const types: EntityType[] = ['PERSON', 'PERSON', 'PERSON', 'BIKE', 'BIKE', 'MOTORCYCLE', 'CAR', 'CAR'];
-    const type = types[Math.floor(Math.random() * types.length)];
-    this.entities.push(new Entity(x, y, type));
+    const tile = tileMap?.getTileAt?.(x, y);
+    const type = pickEntityTypeForTile(tile, this.currentAct, Math.random());
+    const entity = new Entity(x, y, type);
+    entity.speed *= this.currentAct.speedMultiplier;
+    this.entities.push(entity);
   }
 
   /**
