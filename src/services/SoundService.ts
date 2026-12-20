@@ -9,6 +9,16 @@ class SoundService {
   private muted = false;
   private noiseBuffer: AudioBuffer | null = null;
 
+  // Lookahead Web Audio scheduler & dynamic BPM state
+  private nextNoteTime = 0;
+  private musicStep = 0;
+  private baseBpm = 126;
+  private currentBpm = 126;
+  private targetBpm = 126;
+  private highIntensity = false;
+  private readonly schedulerIntervalMs = 25;
+  private readonly lookaheadSec = 0.12;
+
   // Continuous multi-harmonic car engine sound nodes
   private engineOsc1: OscillatorNode | null = null; // Primary firing fundamental (sawtooth)
   private engineOsc2: OscillatorNode | null = null; // Cylinder harmonic growl (1.5x sawtooth)
@@ -524,20 +534,43 @@ class SoundService {
   }
 
   /**
-   * Starts a warm, driving Top Gear 3000 / Need for Speed inspired synthwave-rock soundtrack!
+   * Adjusts background music intensity and dynamic BPM (126 -> 146 BPM).
+   */
+  setMusicIntensity(params: {
+    speedRatio?: number;
+    isOverdrive?: boolean;
+    isFinalRush?: boolean;
+    isNitroActive?: boolean;
+  }): void {
+    const speedBoost = Math.max(0, Math.min(1, params.speedRatio ?? 0)) * 6;
+    const overdriveBoost = params.isOverdrive ? 6 : 0;
+    const rushBoost = params.isFinalRush ? 5 : 0;
+    const nitroBoost = params.isNitroActive ? 3 : 0;
+    this.targetBpm = Math.min(146, this.baseBpm + speedBoost + overdriveBoost + rushBoost + nitroBoost);
+    this.highIntensity = Boolean(params.isOverdrive || params.isFinalRush || params.isNitroActive);
+  }
+
+  getCurrentBpm(): number {
+    return Math.round(this.currentBpm);
+  }
+
+  /**
+   * Starts a warm, driving Top Gear 3000 / Need for Speed inspired synthwave-rock soundtrack
+   * driven by a Web Audio lookahead scheduler for jitter-free timing and dynamic BPM!
    */
   startBackgroundMusic() {
     this.init();
     if (!this.audioCtx || this.isMusicPlaying) return;
     this.isMusicPaused = false;
     this.isMusicPlaying = true;
+    this.currentBpm = this.baseBpm;
+    this.targetBpm = this.baseBpm;
+    this.highIntensity = false;
+    this.musicStep = 0;
+    this.nextNoteTime = this.audioCtx.currentTime;
     if (!this.muted) {
       this.startEngineNodes();
     }
-
-    let step = 0; // 16th-note step counter (128 steps = 8 bars)
-    const bpm = 126; // Driving highway synthwave / electronic-rock groove
-    const stepTime = 60 / bpm / 4; // 16th note duration in seconds
 
     // 8-bar E minor progression: Em -> Em -> C -> D -> Em -> Em -> G -> Bm
     const bassRoots = [82.41, 82.41, 65.41, 73.42, 82.41, 82.41, 98.0, 61.74];
@@ -577,21 +610,20 @@ class SoundService {
       739.99, 0, 0, 0, 587.33, 0, 493.88, 0, 440.0, 0, 392.0, 0, 369.99, 0, 0, 0,
     ];
 
-    this.musicInterval = window.setInterval(() => {
-      if (!this.audioCtx || this.muted) return;
-      const now = this.audioCtx.currentTime;
+    const scheduleStep = (stepTime: number, noteTime: number) => {
+      const step = this.musicStep;
       const bar = Math.floor(step / 16) % 8;
       const stepInBar = step % 16;
 
       // 1. Punchy electronic-rock breakbeat drums
       if (stepInBar === 0 || stepInBar === 6 || stepInBar === 10 || ((bar === 3 || bar === 7) && stepInBar === 14)) {
-        this.playKick(now);
+        this.playKick(noteTime);
       }
       if (stepInBar === 4 || stepInBar === 12) {
-        this.playSnare(now);
+        this.playSnare(noteTime);
       }
-      if (stepInBar % 2 === 0) {
-        this.playHat(now, stepInBar % 4 === 2 ? 0.028 : 0.015);
+      if (stepInBar % 2 === 0 || this.highIntensity) {
+        this.playHat(noteTime, stepInBar % 4 === 2 ? 0.028 : this.highIntensity ? 0.018 : 0.015);
       }
 
       // 2. Warm rolling synthwave bassline
@@ -599,27 +631,49 @@ class SoundService {
       if (bassStep > 0) {
         const root = bassRoots[bar];
         const bassFreq = bassStep === 2 ? root * 2 : root;
-        this.playBass(now, bassFreq, stepTime * 1.1);
+        this.playBass(noteTime, bassFreq, stepTime * 1.1);
       }
 
       // 3. Wide, soft atmospheric power-chord pad on bar starts & turnaround hits
       if (stepInBar === 0 || ((bar === 3 || bar === 7) && stepInBar === 10)) {
-        this.playPad(now, padChords[bar], stepTime * 10);
+        this.playPad(noteTime, padChords[bar], stepTime * 10);
       }
 
       // 4. Warm filtered synth lead melody
       const leadFreq = leadMelody[step];
       if (leadFreq > 0) {
-        // Hold longer when followed by rests for smooth singing sustain
         let sustainSteps = 1;
         while (sustainSteps < 4 && leadMelody[(step + sustainSteps) % 128] === 0) {
           sustainSteps++;
         }
-        this.playLead(now, leadFreq, stepTime * Math.max(1.4, sustainSteps * 0.92));
+        this.playLead(noteTime, leadFreq, stepTime * Math.max(1.4, sustainSteps * 0.92));
       }
 
-      step = (step + 1) % 128;
-    }, stepTime * 1000);
+      this.musicStep = (step + 1) % 128;
+    };
+
+    const runScheduler = () => {
+      if (!this.audioCtx || this.muted) return;
+      const now = this.audioCtx.currentTime;
+
+      // Smoothly ease current BPM toward target BPM
+      this.currentBpm += (this.targetBpm - this.currentBpm) * 0.18;
+      const stepTime = 60 / this.currentBpm / 4;
+
+      if (this.nextNoteTime < now - 0.15) {
+        this.nextNoteTime = now;
+      }
+
+      let safety = 0;
+      while (this.nextNoteTime < now + this.lookaheadSec && safety < 16) {
+        scheduleStep(stepTime, Math.max(now, this.nextNoteTime));
+        this.nextNoteTime += stepTime;
+        safety++;
+      }
+    };
+
+    runScheduler();
+    this.musicInterval = window.setInterval(runScheduler, this.schedulerIntervalMs);
   }
 
   private stopMusicLoop() {
@@ -634,6 +688,9 @@ class SoundService {
   stopBackgroundMusic() {
     this.stopMusicLoop();
     this.isMusicPaused = false;
+    this.currentBpm = this.baseBpm;
+    this.targetBpm = this.baseBpm;
+    this.highIntensity = false;
   }
 
   /**

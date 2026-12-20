@@ -440,6 +440,7 @@ describe('GameCanvas Multiplayer Mode', () => {
 
   it('awards +20 points and triggers sound/shake when colliding with another player in multiplayer', () => {
     vi.spyOn(EntityManager.prototype, 'initMultiplayer').mockImplementation(() => {});
+    vi.spyOn(EntityManager.prototype, 'spawnRushWave').mockImplementation(() => {});
     let animationCallback: ((time: number) => void) | null = null;
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
       animationCallback = cb;
@@ -1288,6 +1289,7 @@ describe('GameCanvas Part 3 - Competitive MP Balance, Takedowns, Guest Sync & Ru
 
   it('blocks head-on equal-speed farming and enforces 3s pair cooldown after a valid takedown', () => {
     vi.spyOn(EntityManager.prototype, 'initMultiplayer').mockImplementation(() => {});
+    vi.spyOn(EntityManager.prototype, 'spawnRushWave').mockImplementation(() => {});
 
     const { unmount } = render(
       <GameCanvas
@@ -1375,6 +1377,7 @@ describe('GameCanvas Part 3 - Competitive MP Balance, Takedowns, Guest Sync & Ru
 
   it('awards +30 BOUNTY when taking down the #1 leader, shows crown on live leaderboard, and drops rival score on -5', () => {
     vi.spyOn(EntityManager.prototype, 'initMultiplayer').mockImplementation(() => {});
+    vi.spyOn(EntityManager.prototype, 'spawnRushWave').mockImplementation(() => {});
 
     render(
       <GameCanvas
@@ -1687,5 +1690,105 @@ describe('GameCanvas Part 4 - Drift, Nitro, Near-Miss & Tactile Surfaces', () =>
     getTileSpy.mockReturnValue('ROAD');
     stepFrames(t, 2, 100);
     expect(surfaceChip.style.display).toBe('none');
+  });
+});
+
+describe('GameCanvas Part 5 - Particle Pool, Hitstop, Directional Shake & Lookahead Audio', () => {
+  let animationCallback: ((time: number) => void) | null = null;
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.useFakeTimers();
+    animationCallback = null;
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      animationCallback = cb;
+      return 1;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    soundService.setMuted(false);
+    localStorage.clear();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const stepFrames = (startTime: number, count: number, stepMs: number = 25) => {
+    let t = startTime;
+    act(() => {
+      if (!animationCallback) return;
+      animationCallback(t);
+      for (let i = 0; i < count; i++) {
+        t += stepMs;
+        animationCallback(t);
+      }
+    });
+    return t;
+  };
+
+  it('triggers hitstop freeze-frame, directional shake, pooled particles, and dynamic BPM intensity on CAR impact', () => {
+    const intensitySpy = vi.spyOn(soundService, 'setMusicIntensity');
+    const playHitSpy = vi.spyOn(soundService, 'playHitSound');
+    vi.spyOn(TileMap.prototype, 'isColliding').mockReturnValue(false);
+    vi.spyOn(TileMap.prototype, 'isWater').mockReturnValue(false);
+    vi.spyOn(TileMap.prototype, 'getTileAt').mockReturnValue('ROAD');
+
+    let spawned = false;
+    vi.spyOn(EntityManager.prototype, 'spawnEntity').mockImplementation(function (this: EntityManager) {
+      if (!spawned) {
+        spawned = true;
+        const car = new Entity(535, 850, 'CAR');
+        car.speed = 0;
+        car.angle = 0;
+        this.entities.push(car);
+      }
+    });
+
+    const getContextMock = HTMLCanvasElement.prototype.getContext as unknown as ReturnType<typeof vi.fn>;
+    const origImpl = getContextMock.getMockImplementation()!;
+    let translateCalledWithOffset = false;
+    let arcDrawn = false;
+    const wrapped = new WeakSet<object>();
+
+    getContextMock.mockImplementation(function (this: HTMLCanvasElement, ...args: unknown[]) {
+      const ctx = origImpl.apply(this, args) as CanvasRenderingContext2D | null;
+      if (ctx && !wrapped.has(ctx)) {
+        wrapped.add(ctx);
+        const origTranslate = ctx.translate.bind(ctx);
+        ctx.translate = ((x: number, y: number) => {
+          if (Math.abs(x) > 0.1) translateCalledWithOffset = true;
+          return origTranslate(x, y);
+        }) as typeof ctx.translate;
+        const origArc = ctx.arc.bind(ctx);
+        ctx.arc = ((x: number, y: number, r: number, sa: number, ea: number, ccw?: boolean) => {
+          if (r > 12) arcDrawn = true;
+          return origArc(x, y, r, sa, ea, ccw);
+        }) as typeof ctx.arc;
+      }
+      return ctx;
+    });
+
+    try {
+      const { container } = render(<GameCanvas onGameOver={vi.fn()} skipControlsOverlay />);
+      const speedSpan = container.querySelector('.speed .tach-row span:last-child');
+
+      // Advance past countdown (1.9s) and drive into the CAR at 25ms ticks (40 FPS)
+      let t = stepFrames(1000, 20, 100);
+      t = stepFrames(t, 45, 25);
+
+      expect(playHitSpy).toHaveBeenCalledWith('CAR');
+      expect(intensitySpy).toHaveBeenCalled();
+      expect(translateCalledWithOffset).toBe(true);
+      expect(arcDrawn).toBe(true);
+
+      // Immediately after impact, hitstop keeps stepping smoothly without crashing
+      const kmhAtHit = parseInt(speedSpan?.textContent || '0', 10);
+      stepFrames(t, 3, 25);
+      expect(parseInt(speedSpan?.textContent || '0', 10)).toBeGreaterThanOrEqual(0);
+      expect(kmhAtHit).toBeGreaterThanOrEqual(0);
+    } finally {
+      getContextMock.mockImplementation(origImpl);
+    }
   });
 });

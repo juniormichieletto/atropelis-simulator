@@ -37,6 +37,75 @@ describe('SoundService', () => {
     soundService.stopBackgroundMusic();
   });
 
+  it('eases music intensity toward capped BPM targets, schedules extra hats, and resets on stop', () => {
+    soundService.startBackgroundMusic();
+    const ctx = (soundService as unknown as { audioCtx: AudioContext }).audioCtx;
+    const hat = vi.spyOn(soundService as unknown as {
+      playHat(time: number, volume: number): void;
+    }, 'playHat');
+    const initialTime = ctx.currentTime;
+    const advance = (ticks: number) => {
+      for (let tick = 0; tick < ticks; tick++) {
+        // The shared AudioContext mock has a stationary clock.
+        Reflect.set(ctx, 'currentTime', ctx.currentTime + 0.025);
+        vi.advanceTimersByTime(25);
+      }
+    };
+
+    try {
+      expect(soundService.getCurrentBpm()).toBe(126);
+      advance(80);
+      expect(hat).toHaveBeenCalled();
+      expect(hat.mock.calls.every(([, volume]) => volume === 0.015 || volume === 0.028)).toBe(true);
+      const normalHatCount = hat.mock.calls.length;
+      hat.mockClear();
+
+      soundService.setMusicIntensity({ speedRatio: 1, isOverdrive: true, isFinalRush: true, isNitroActive: true });
+      expect(soundService.getCurrentBpm()).toBe(126);
+      advance(1);
+      expect(soundService.getCurrentBpm()).toBe(130);
+      advance(79);
+      expect(soundService.getCurrentBpm()).toBe(146);
+      expect(hat.mock.calls.length).toBeGreaterThan(normalHatCount);
+      expect(hat).toHaveBeenCalledWith(expect.any(Number), 0.018);
+      expect(hat).toHaveBeenCalledWith(expect.any(Number), 0.028);
+
+      const intensityCases = [
+        [{ speedRatio: 2 }, 132],
+        [{ speedRatio: 0.5 }, 129],
+        [{ speedRatio: -1 }, 126],
+        [{ isOverdrive: true }, 132],
+        [{ isFinalRush: true }, 131],
+        [{ isNitroActive: true }, 129],
+        [{}, 126],
+      ] as const;
+      for (const [params, bpm] of intensityCases) {
+        soundService.setMusicIntensity(params);
+        advance(40);
+        expect(soundService.getCurrentBpm()).toBe(bpm);
+      }
+
+      soundService.setMusicIntensity({ speedRatio: 2, isOverdrive: true, isFinalRush: true, isNitroActive: true });
+      advance(40);
+      expect(soundService.getCurrentBpm()).toBe(146);
+      soundService.stopBackgroundMusic();
+      expect(soundService.getCurrentBpm()).toBe(126);
+      hat.mockClear();
+      advance(40);
+      expect(hat).not.toHaveBeenCalled();
+      soundService.startBackgroundMusic();
+      expect(soundService.getCurrentBpm()).toBe(126);
+      advance(40);
+      expect(soundService.getCurrentBpm()).toBe(126);
+      expect(hat).toHaveBeenCalled();
+      expect(hat.mock.calls.every(([, volume]) => volume === 0.015 || volume === 0.028)).toBe(true);
+    } finally {
+      soundService.stopBackgroundMusic();
+      Reflect.set(ctx, 'currentTime', initialTime);
+      hat.mockRestore();
+    }
+  });
+
   it('pauses and resumes background music, engine nodes, and AudioContext on tab visibility changes', () => {
     soundService.startBackgroundMusic();
     const ctx = (soundService as unknown as { audioCtx: AudioContext }).audioCtx;

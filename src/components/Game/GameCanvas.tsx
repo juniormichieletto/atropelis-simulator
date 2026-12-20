@@ -39,6 +39,12 @@ import {
   getSurfaceProfile,
   isNearMiss,
 } from './DrivingMechanics';
+import { ParticlePool } from './ParticlePool';
+import {
+  ScreenShakeState,
+  getHitstopDuration,
+  getImpactShakeConfig,
+} from './GameJuice';
 
 const COUNTDOWN_STEP_SEC = 0.6;
 const COUNTDOWN_TOTAL_SEC = COUNTDOWN_STEP_SEC * 3;
@@ -180,7 +186,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const nearMissedIdsRef = useRef<Set<number>>(new Set());
 
   const isPointerDownRef = useRef(false);
-  const shakeTimerRef = useRef(0);
+  const shakeStateRef = useRef<ScreenShakeState>(new ScreenShakeState());
+  const hitstopTimerRef = useRef(0);
+  const particlePoolRef = useRef<ParticlePool>(new ParticlePool());
+  const sprayEmitTimerRef = useRef(0);
   const popupsRef = useRef<ScorePopup[]>([]);
   const nextPopupIdRef = useRef(1);
   const lastNetworkSendRef = useRef(0);
@@ -307,12 +316,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     setSoloFinalResults(summary);
     resetComboState();
 
-    // 1. Freeze player car, clear target, reset inputs
+    // 1. Freeze player car, clear target, reset inputs & juice
     playerRef.current.speed = 0;
     playerRef.current.cancelDrift();
     playerRef.current.isNitroActive = false;
     playerRef.current.clearTarget();
     inputRef.current?.reset();
+    hitstopTimerRef.current = 0;
+    shakeStateRef.current.reset();
+    particlePoolRef.current.clear();
 
     // 2. Pause game loop
     isPausedRef.current = true;
@@ -360,12 +372,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     setMpFinalResults(finalResults);
     resetComboState();
 
-    // 1. Freeze player car, clear target, reset inputs
+    // 1. Freeze player car, clear target, reset inputs & juice
     playerRef.current.speed = 0;
     playerRef.current.cancelDrift();
     playerRef.current.isNitroActive = false;
     playerRef.current.clearTarget();
     inputRef.current?.reset();
+    hitstopTimerRef.current = 0;
+    shakeStateRef.current.reset();
+    particlePoolRef.current.clear();
 
     // 2. Pause game loop
     isPausedRef.current = true;
@@ -457,12 +472,24 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const isTargetMe = targetId ? targetId === multiplayerService.myId : hitterId !== multiplayerService.myId;
         if (isTargetMe && hitterId !== multiplayerService.myId && !mpFinalResultsRef.current) {
           soundService.playHitSound('CAR');
-          shakeTimerRef.current = 0.22;
+          shakeStateRef.current.trigger(getImpactShakeConfig('TAKEDOWN', 1.0, 0, 1));
+          hitstopTimerRef.current = Math.max(hitstopTimerRef.current, getHitstopDuration('TAKEDOWN'));
           playerRef.current.speed *= 0.65;
           localInvulnTimerRef.current = TAKEDOWN_VICTIM_INVULN_SEC;
           const canvas = canvasRef.current;
           const W = canvas ? canvas.width : window.innerWidth;
           const H = canvas ? canvas.height : window.innerHeight;
+          particlePoolRef.current.spawnBurst({
+            x: W * 0.5,
+            y: H - 105,
+            count: 16,
+            color: '#ff2a85',
+            secondaryColor: '#ffbe0b',
+            kind: 'spark',
+            speedMin: 110,
+            speedMax: 280,
+          });
+          particlePoolRef.current.spawnRing(W * 0.5, H - 105, '#ff2a85', 68, 0.3);
           popupsRef.current.push({
             id: nextPopupIdRef.current++,
             text: 'ATINGIDO!',
@@ -887,6 +914,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       return;
     }
 
+    if (hitstopTimerRef.current > 0) {
+      hitstopTimerRef.current = Math.max(0, hitstopTimerRef.current - dt);
+      shakeStateRef.current.update(dt);
+      particlePoolRef.current.update(dt);
+      radarPulseRef.current += dt;
+      popupsRef.current.forEach(p => {
+        p.y -= 55 * dt;
+        p.life -= dt;
+      });
+      popupsRef.current = popupsRef.current.filter(p => p.life > 0);
+      return;
+    }
+
     if (countdownRemainingRef.current > 0) {
       player.speed = 0;
       player.isBraking = false;
@@ -961,10 +1001,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const canvas = canvasRef.current;
       const W = canvas ? canvas.width : window.innerWidth;
       const H = canvas ? canvas.height : window.innerHeight;
+      const boostColor = driveEvents.driftBoostReleased === 2 ? '#ffbe0b' : '#00e5ff';
+      particlePoolRef.current.spawnBurst({
+        x: W * 0.5,
+        y: H < 520 ? H - 62 : H - 90,
+        count: driveEvents.driftBoostReleased === 2 ? 18 : 10,
+        color: boostColor,
+        secondaryColor: '#ffffff',
+        kind: 'spark',
+        speedMin: 110,
+        speedMax: 260,
+        spreadAngle: Math.PI * 0.9,
+        baseAngle: Math.PI * 0.5,
+      });
       popupsRef.current.push({
         id: nextPopupIdRef.current++,
         text: driveEvents.driftBoostReleased === 2 ? 'SUPER DRIFT!' : 'DRIFT BOOST!',
-        color: driveEvents.driftBoostReleased === 2 ? '#ffbe0b' : '#00e5ff',
+        color: boostColor,
         x: W * 0.5,
         y: H < 520 ? H - 115 : H - 148,
         life: 0.95,
@@ -979,6 +1032,42 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       player.isNitroActive,
       player.isDrifting
     );
+
+    // Dynamic BPM scaling (lookahead Web Audio scheduler)
+    soundService.setMusicIntensity({
+      speedRatio: Math.abs(player.speed) / player.maxSpeed,
+      isOverdrive: comboCountRef.current >= 11,
+      isFinalRush: timeLeftRef.current <= 15 && timeLeftRef.current > 0,
+      isNitroActive: player.isNitroActive,
+    });
+
+    // Periodic off-road / drift particles in the zero-GC pool
+    if (surface.dustColor && Math.abs(player.speed) > 70) {
+      sprayEmitTimerRef.current += dt;
+      if (sprayEmitTimerRef.current >= 0.08) {
+        sprayEmitTimerRef.current = 0;
+        const canvas = canvasRef.current;
+        const W = canvas ? canvas.width : window.innerWidth;
+        const H = canvas ? canvas.height : window.innerHeight;
+        const baseY = H < 520 ? H - 52 : H - 78;
+        particlePoolRef.current.spawnBurst({
+          x: W * 0.5 + player.steerVisual * 26,
+          y: baseY,
+          count: 2,
+          color: surface.dustColor,
+          kind: 'spray',
+          speedMin: 35,
+          speedMax: 95,
+          sizeMin: 5,
+          sizeMax: 10,
+          lifeMin: 0.18,
+          lifeMax: 0.32,
+          gravity: 110,
+          spreadAngle: Math.PI * 0.8,
+          baseAngle: -Math.PI / 2,
+        });
+      }
+    }
 
     // Building Wall Hull Collision with tight 7px hull matching the 3D car body
     const hullRadius = 7;
@@ -1014,17 +1103,32 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         player.angle += (player.steerVisual >= 0 ? 1 : -1) * 0.32;
       }
 
-      if (collisionForce > 45 && shakeTimerRef.current <= 0) {
+      if (collisionForce > 45 && !shakeStateRef.current.isActive()) {
         soundService.playHitSound('WALL');
-        shakeTimerRef.current = 0.15;
+        shakeStateRef.current.trigger(
+          getImpactShakeConfig('WALL', collisionForce / player.maxSpeed, player.steerVisual >= 0 ? -1 : 1, 0.45)
+        );
+        hitstopTimerRef.current = Math.max(hitstopTimerRef.current, getHitstopDuration('WALL'));
+        const canvas = canvasRef.current;
+        const W = canvas ? canvas.width : window.innerWidth;
+        const H = canvas ? canvas.height : window.innerHeight;
+        particlePoolRef.current.spawnBurst({
+          x: W * 0.5,
+          y: H < 520 ? H - 82 : H - 108,
+          count: 10,
+          color: '#cbd5e1',
+          secondaryColor: '#ffbe0b',
+          kind: 'spark',
+          speedMin: 90,
+          speedMax: 240,
+        });
       }
     }
 
-    // Update screen shake timer, radar pulse, combo decay & floating score popups
+    // Update screen shake, particles, radar pulse, combo decay & floating score popups
     radarPulseRef.current += dt;
-    if (shakeTimerRef.current > 0) {
-      shakeTimerRef.current = Math.max(0, shakeTimerRef.current - dt);
-    }
+    shakeStateRef.current.update(dt);
+    particlePoolRef.current.update(dt);
 
     if (comboTimerRef.current > 0) {
       comboTimerRef.current = Math.max(0, comboTimerRef.current - dt);
@@ -1161,7 +1265,93 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (hadActiveCombo) {
           soundService.playComboBreakSound();
         }
-        shakeTimerRef.current = entity.type === 'CAR' ? 0.22 : 0.1;
+        const hitSpeedRatio = Math.abs(player.speed) / player.maxSpeed;
+        const impactDirX = entityScreenX >= carScreenX ? -0.7 : 0.7;
+        shakeStateRef.current.trigger(
+          getImpactShakeConfig(entity.type, hitSpeedRatio, impactDirX, 0.7)
+        );
+        hitstopTimerRef.current = Math.max(
+          hitstopTimerRef.current,
+          getHitstopDuration(entity.type)
+        );
+
+        if (entity.type === 'CAR') {
+          particlePoolRef.current.spawnBurst({
+            x: entityScreenX,
+            y: carFrontY,
+            count: 18,
+            color: '#ff2a55',
+            secondaryColor: '#ffbe0b',
+            kind: 'debris',
+            speedMin: 110,
+            speedMax: 290,
+          });
+          particlePoolRef.current.spawnBurst({
+            x: entityScreenX,
+            y: carFrontY,
+            count: 7,
+            color: 'rgba(180, 185, 200, 0.65)',
+            kind: 'smoke',
+            speedMin: 30,
+            speedMax: 90,
+            sizeMin: 8,
+            sizeMax: 16,
+            lifeMin: 0.3,
+            lifeMax: 0.55,
+          });
+          particlePoolRef.current.spawnRing(entityScreenX, carFrontY, '#ff2a55', 74, 0.32);
+        } else if (entity.type === 'MOTORCYCLE') {
+          particlePoolRef.current.spawnBurst({
+            x: entityScreenX,
+            y: carFrontY,
+            count: 14,
+            color: '#c77dff',
+            secondaryColor: '#ffbe0b',
+            kind: 'spark',
+            speedMin: 100,
+            speedMax: 260,
+          });
+          particlePoolRef.current.spawnRing(entityScreenX, carFrontY, '#c77dff', 58, 0.28);
+        } else if (entity.type === 'BIKE') {
+          particlePoolRef.current.spawnBurst({
+            x: entityScreenX,
+            y: carFrontY,
+            count: 10,
+            color: '#00e5ff',
+            secondaryColor: '#ffffff',
+            kind: 'spark',
+            speedMin: 80,
+            speedMax: 210,
+          });
+        } else {
+          particlePoolRef.current.spawnBurst({
+            x: entityScreenX,
+            y: carFrontY,
+            count: 7,
+            color: '#ff9f43',
+            secondaryColor: '#ffbe0b',
+            kind: 'spark',
+            speedMin: 60,
+            speedMax: 160,
+          });
+        }
+
+        if (!multiplayerService && recordBrokenRef.current && scoreRef.current - totalPoints <= (initialBestScoreRef.current ?? -1)) {
+          particlePoolRef.current.spawnBurst({
+            x: W * 0.5,
+            y: carFrontY - 40,
+            count: 20,
+            color: '#ffbe0b',
+            secondaryColor: '#00e5ff',
+            kind: 'confetti',
+            speedMin: 100,
+            speedMax: 260,
+            sizeMin: 5,
+            sizeMax: 9,
+            lifeMin: 0.55,
+            lifeMax: 1.0,
+          });
+        }
 
         if (multiplayerService) {
           multiplayerService.sendNpcHit(entity.id, player.x, player.y, player.angle, player.speed);
@@ -1290,8 +1480,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (collidedPeer && playerHitCooldownRef.current <= 0 && localInvulnTimerRef.current <= 0 && pairCooldown <= 0) {
         peerHitCooldownsRef.current.set(collidedPeer.id, TAKEDOWN_PAIR_COOLDOWN_SEC);
         soundService.playHitSound('CAR');
-        shakeTimerRef.current = 0.22;
         const preCollisionSpeed = player.speed;
+        shakeStateRef.current.trigger(
+          getImpactShakeConfig('TAKEDOWN', Math.abs(preCollisionSpeed) / player.maxSpeed, 0, 1)
+        );
+        hitstopTimerRef.current = Math.max(hitstopTimerRef.current, getHitstopDuration('TAKEDOWN'));
         player.speed = -player.speed * 0.45;
 
         const leaderId = getCurrentMpLeaderId();
@@ -1306,6 +1499,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           remotePlayerManagerRef.current.markInvulnerable(collidedPeer.id, TAKEDOWN_VICTIM_INVULN_SEC);
           scoreRef.current += takedown.points;
           setScore(prev => prev + takedown.points);
+
+          particlePoolRef.current.spawnBurst({
+            x: W * 0.5,
+            y: H - 105,
+            count: takedown.isBounty ? 24 : 14,
+            color: takedown.isBounty ? '#ffbe0b' : collidedPeer.color,
+            secondaryColor: '#ffffff',
+            kind: takedown.isBounty ? 'confetti' : 'spark',
+            speedMin: 110,
+            speedMax: 300,
+          });
+          particlePoolRef.current.spawnRing(W * 0.5, H - 105, takedown.isBounty ? '#ffbe0b' : collidedPeer.color, 72, 0.34);
 
           popupsRef.current.push({
             id: nextPopupIdRef.current++,
@@ -1392,8 +1597,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       tileMap
     );
 
-    const shakeX = shakeTimerRef.current > 0 ? (Math.random() - 0.5) * 10 : 0;
-    const shakeY = shakeTimerRef.current > 0 ? (Math.random() - 0.5) * 10 : 0;
+    const shakeOffset = shakeStateRef.current.getOffset();
+    const shakeX = shakeOffset.x;
+    const shakeY = shakeOffset.y;
     const horizonY = baseHorizonY + Math.round(player.bounceOffset * 0.5) + shakeY;
 
     ctx.save();
@@ -1473,7 +1679,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       ctx.restore();
     }
 
-    // 4. Draw Floating Hit Score Popups
+    // 4. Draw Pooled Impact/Spray/Confetti Particles
+    particlePoolRef.current.draw(ctx);
+
+    // 5. Draw Floating Hit Score Popups
     for (const p of popupsRef.current) {
       ctx.save();
       ctx.font = 'bold 16px "Press Start 2P", monospace';
