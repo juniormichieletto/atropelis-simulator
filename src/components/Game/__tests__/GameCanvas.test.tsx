@@ -1792,3 +1792,91 @@ describe('GameCanvas Part 5 - Particle Pool, Hitstop, Directional Shake & Lookah
     }
   });
 });
+
+describe('GameCanvas Part 6 - 3-Act Pacing, Golden VIP, Reactive AI & Swept Collision', () => {
+  let animationCallback: ((time: number) => void) | null = null;
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.useFakeTimers();
+    animationCallback = null;
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      animationCallback = cb;
+      return 1;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    soundService.setMuted(false);
+    localStorage.clear();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const stepFrames = (startTime: number, count: number, stepMs: number = 100) => {
+    let t = startTime;
+    act(() => {
+      if (!animationCallback) return;
+      animationCallback(t);
+      for (let i = 0; i < count; i++) {
+        t += stepMs;
+        animationCallback(t);
+      }
+    });
+    return t;
+  };
+
+  it('transitions through Acts 1 -> 2 -> 3 and spawns Golden VIPs in Solo mode', () => {
+    const actSpy = vi.spyOn(EntityManager.prototype, 'setMatchTimeLeft');
+    const vipSpy = vi.spyOn(EntityManager.prototype, 'spawnGoldenVip');
+    const recordSpy = vi.spyOn(soundService, 'playNewRecordSound');
+
+    render(<GameCanvas onGameOver={vi.fn()} skipControlsOverlay />);
+    // Finish 1.8s countdown so solo timer ticks
+    stepFrames(1000, 20, 100);
+
+    // Advance 22s -> timeLeft = 38 (Act 2 + Act 2 Golden VIP)
+    act(() => {
+      vi.advanceTimersByTime(22000);
+    });
+    expect(actSpy).toHaveBeenCalledWith(38);
+    expect(vipSpy).toHaveBeenCalledTimes(1);
+    expect(recordSpy).toHaveBeenCalled();
+
+    // Advance another 24s -> timeLeft = 14 (Act 3 + Act 3 Golden VIP)
+    act(() => {
+      vi.advanceTimersByTime(24000);
+    });
+    expect(actSpy).toHaveBeenCalledWith(14);
+    expect(vipSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('awards +15 PTS and +40 Nitro when hitting a Golden VIP motorcycle', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    let spawned = false;
+    vi.spyOn(TileMap.prototype, 'isColliding').mockReturnValue(false);
+    vi.spyOn(TileMap.prototype, 'isWater').mockReturnValue(false);
+    vi.spyOn(TileMap.prototype, 'getTileAt').mockReturnValue('ROAD');
+    vi.spyOn(EntityManager.prototype, 'spawnEntity').mockImplementation(function (this: EntityManager) {
+      if (!spawned) {
+        spawned = true;
+        const vip = new Entity(535, 850, 'MOTORCYCLE');
+        vip.speed = 0;
+        vip.angle = 0;
+        vip.makeGoldenVip();
+        this.entities.push(vip);
+      }
+    });
+
+    render(<GameCanvas onGameOver={vi.fn()} skipControlsOverlay />);
+    const nitroBar = screen.getByTestId('nitro-bar-fill');
+
+    const t = stepFrames(1000, 20, 100);
+    // Drive long enough for the player to catch the reactive fleeing Golden VIP motorcycle
+    stepFrames(t, 75, 25);
+
+    expect(screen.getByText('SCORE: 15')).toBeInTheDocument();
+    expect(parseFloat(nitroBar.style.width || '0')).toBeGreaterThanOrEqual(85);
+  });
+});

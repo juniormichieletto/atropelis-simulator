@@ -45,6 +45,12 @@ import {
   getHitstopDuration,
   getImpactShakeConfig,
 } from './GameJuice';
+import {
+  GOLDEN_VIP_NITRO_REWARD,
+  computeFavorHitPadding,
+  didSweepCrossBumper,
+  getMatchAct,
+} from './PacingSystem';
 
 const COUNTDOWN_STEP_SEC = 0.6;
 const COUNTDOWN_TOTAL_SEC = COUNTDOWN_STEP_SEC * 3;
@@ -202,6 +208,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const timeLeftRef = useRef(60);
   const comboCountRef = useRef(0);
   const comboTimerRef = useRef(0);
+  const prevEntityScreenYRef = useRef<Map<number, number>>(new Map());
+  const lastActIdRef = useRef<1 | 2 | 3>(1);
+  const goldenVipSpawnedRef = useRef({ act2: false, act3: false });
 
   const refreshMpLeaderboard = () => {
     if (!multiplayerService) return;
@@ -553,6 +562,68 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         finalizeSoloRace();
       }
       return;
+    }
+
+    if (!multiplayerService && !soloFinalResultsRef.current) {
+      const act = getMatchAct(timeLeft);
+      entityManagerRef.current.setMatchTimeLeft(timeLeft);
+      const canvas = canvasRef.current;
+      const W = canvas ? canvas.width : window.innerWidth;
+      const H = canvas ? canvas.height : window.innerHeight;
+
+      if (act.id !== lastActIdRef.current) {
+        lastActIdRef.current = act.id;
+        popupsRef.current.push({
+          id: nextPopupIdRef.current++,
+          text: act.bannerText,
+          color: act.bannerColor,
+          x: W * 0.5,
+          y: Math.floor(H * 0.3),
+          life: 1.5,
+        });
+      }
+
+      if (timeLeft <= 38 && !goldenVipSpawnedRef.current.act2) {
+        goldenVipSpawnedRef.current.act2 = true;
+        const vip = entityManagerRef.current.spawnGoldenVip(
+          playerRef.current.x,
+          playerRef.current.y,
+          tileMapRef.current,
+          playerRef.current.angle
+        );
+        if (vip) {
+          soundService.playNewRecordSound();
+          popupsRef.current.push({
+            id: nextPopupIdRef.current++,
+            text: '★ VIP DOURADO! (+15)',
+            color: '#ffbe0b',
+            x: W * 0.5,
+            y: Math.floor(H * 0.36),
+            life: 1.5,
+          });
+        }
+      }
+
+      if (timeLeft <= 14 && !goldenVipSpawnedRef.current.act3) {
+        goldenVipSpawnedRef.current.act3 = true;
+        const vip = entityManagerRef.current.spawnGoldenVip(
+          playerRef.current.x,
+          playerRef.current.y,
+          tileMapRef.current,
+          playerRef.current.angle
+        );
+        if (vip) {
+          soundService.playNewRecordSound();
+          popupsRef.current.push({
+            id: nextPopupIdRef.current++,
+            text: '★ VIP DOURADO! (+15)',
+            color: '#ffbe0b',
+            x: W * 0.5,
+            y: Math.floor(H * 0.36),
+            life: 1.5,
+          });
+        }
+      }
     }
 
     if (multiplayerService?.isHost && !mpFinalResultsRef.current) {
@@ -1163,19 +1234,28 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const carFrontY = carBottomY - (isLandscapeMobile ? 42 : 36) * carScale;
     const carRearY = carBottomY + (isLandscapeMobile ? 18 : 6) * carScale;
 
-    entityManager.update(dt, player.x, player.y, tileMap, player.angle);
+    entityManager.update(dt, player.x, player.y, tileMap, player.angle, player.speed);
 
     entityManager.entities.forEach(entity => {
-      if (!entity.isAlive || entity.isHit) return;
+      if (!entity.isAlive || entity.isHit) {
+        prevEntityScreenYRef.current.delete(entity.id);
+        return;
+      }
 
       const dx = entity.x - camX;
       const dy = entity.y - camY;
       const tz = dx * cosCam + dy * sinCam;
-      if (tz < 18 || tz > 260) return;
+      if (tz < 18 || tz > 260) {
+        prevEntityScreenYRef.current.delete(entity.id);
+        return;
+      }
 
       const tx = -dx * sinCam + dy * cosCam;
       const entityScreenX = W * 0.5 + (tx / tz) * focalLength;
       const entityScreenY = baseHorizonY + (camHeight / tz) * focalLength;
+      const prevScreenY = prevEntityScreenYRef.current.get(entity.id);
+      prevEntityScreenYRef.current.set(entity.id, entityScreenY);
+
       const s = Math.min((focalLength / Math.max(tz, 76)) * ENTITY_SCALE, 48);
       const relAngle = entity.angle - (camAngle + Math.atan2(tx, tz) * 0.55);
       const sideAmt = Math.abs(Math.sin(relAngle));
@@ -1189,12 +1269,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               ? (2.4 + sideAmt * 2.5) * s
               : (5.8 + sideAmt * 1.2) * s;
 
-      // Require both vertical road-contact overlap (front bumper to rear wheels) AND horizontal sprite overlap
+      // Swept anti-tunneling + Favor-the-Player horizontal padding
+      const favorPadding = computeFavorHitPadding(entity.points > 0, carScale);
+      const sweptHit = didSweepCrossBumper(prevScreenY, entityScreenY, carFrontY, carRearY);
       if (
-        entityScreenY >= carFrontY &&
-        entityScreenY <= carRearY &&
-        Math.abs(entityScreenX - carScreenX) <= carHalfW + entityVisualHalfW
+        sweptHit &&
+        Math.abs(entityScreenX - carScreenX) <= carHalfW + entityVisualHalfW + favorPadding
       ) {
+        prevEntityScreenYRef.current.delete(entity.id);
         // Hit! Launch entity into 3D accident flight right from the front bumper
         let totalPoints = entity.points;
         let popupText = `${entity.points > 0 ? '+' : ''}${entity.points} PTS`;
@@ -1204,13 +1286,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (entity.points > 0) {
           comboCountRef.current += 1;
           comboTimerRef.current = COMBO_WINDOW_SEC;
-          player.addNitro(getHitNitroReward(entity.type));
+          player.addNitro(entity.isGoldenVip ? GOLDEN_VIP_NITRO_REWARD : getHitNitroReward(entity.type));
           const comboScore = calculateComboScore(entity.points, comboCountRef.current);
           const tier = getComboTier(comboCountRef.current);
           totalPoints = comboScore.totalPoints;
-          popupColor = tier.color;
-          popupText =
-            comboScore.multiplier >= 2
+          popupColor = entity.isGoldenVip ? '#ffbe0b' : tier.color;
+          popupText = entity.isGoldenVip
+            ? `★ VIP +${totalPoints} PTS!`
+            : comboScore.multiplier >= 2
               ? `+${totalPoints} PTS (${tier.label})`
               : `+${totalPoints} PTS`;
           setComboState({
@@ -1275,7 +1358,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           getHitstopDuration(entity.type)
         );
 
-        if (entity.type === 'CAR') {
+        if (entity.isGoldenVip) {
+          particlePoolRef.current.spawnBurst({
+            x: entityScreenX,
+            y: carFrontY - 12,
+            count: 24,
+            color: '#ffbe0b',
+            secondaryColor: '#ffffff',
+            kind: 'confetti',
+            speedMin: 110,
+            speedMax: 300,
+          });
+          particlePoolRef.current.spawnRing(entityScreenX, carFrontY, '#ffbe0b', 76, 0.36);
+        } else if (entity.type === 'CAR') {
           particlePoolRef.current.spawnBurst({
             x: entityScreenX,
             y: carFrontY,
@@ -1705,12 +1800,27 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const { scaleX, scaleY } = tileMap.drawMinimap(ctx, mapX, mapY, mapW, mapH);
 
-    // Entity dots on radar minimap (color-coded & sized by target type)
+    // Entity dots on radar minimap (color-coded & sized by target type, gold beacon for VIP)
     entityManager.entities.forEach(e => {
       if (!e.isAlive || e.isHit) return;
       const ex = mapX + e.x * scaleX;
       const ey = mapY + e.y * scaleY;
       const style = getRadarEntityStyle(e.type, radarPulseRef.current);
+
+      if (e.isGoldenVip) {
+        const pulseR = 5.5 + Math.sin(radarPulseRef.current * 8) * 2;
+        ctx.strokeStyle = '#ffbe0b';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(ex, ey, pulseR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffbe0b';
+        ctx.beginPath();
+        ctx.arc(ex, ey, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        return;
+      }
 
       if (style.ringColor && style.ringRadius) {
         ctx.strokeStyle = style.ringColor;
